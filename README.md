@@ -43,6 +43,8 @@ Ball drills, roll however you like:
 
 In Catch, Carry and Score, staying close only counts while the ball heads for the goal. Passes start on that line and cross it more at higher levels.
 
+Catch, Carry, Score and Recover start without a flip, because in a match it is gone by the time you have settled the ball. Landing or a flip reset gives it back. You can switch the flip on in the settings.
+
 The coach unlocks Carry at Catch level 2.5 and Reset at Touch level 2.5, Score at Catch level 2.5, and rolling Hover at Burst level 3. Any drill can be picked by hand in F2 > Plugins.
 
 ## Building it yourself

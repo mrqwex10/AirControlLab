@@ -8,7 +8,7 @@
 namespace acl {
 
 struct Cam { V3 pos; V3 f{1, 0, 0}, r{0, 1, 0}, u{0, 0, 1}; float cx = 960, cy = 540, fx = 800, fy = 800, w = 1920, h = 1080; };
-struct Opts { bool coach = true, grid = true, sound = true, beat = true; int focus = 0, drill = 0, roll = 0, guide = 0; float scale = 1, volume = .6f; };
+struct Opts { bool coach = true, grid = true, sound = true, beat = true, flip = false; int focus = 0, drill = 0, roll = 0, guide = 0; float scale = 1, volume = .6f; };
 struct Snapshot { Trainer tr{1}; Input in; Cam cam; bool running = false; float trail[24][2] = {}; };
 
 inline ImU32 rgba(unsigned rgb, float a = 1) { return IM_COL32(rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, int(255 * std::clamp(a, 0.f, 1.f))); }
@@ -390,6 +390,9 @@ inline void settingsPage(const Snapshot& s, Opts& o, ImFont* big, const std::fun
         if (!isBall(o.drill)) choice("roll", ROLL_UI, o.drill == BURST ? 3 : 4, o.roll, "acl_roll", rc);
         else TextColored(col(C_DIM), "Roll any way you like in ball drills.");
     }
+
+    toggle("Start ball drills with a flip", o.flip, "acl_flip");
+    if (IsItemHovered()) SetTooltip("Off is like a real match: after settling the ball your flip is gone.\nLanding or a flip reset still gives it back. Reset never starts with one.");
 
     section("Sound");
     toggle("Sound cues", o.sound, "acl_sound");

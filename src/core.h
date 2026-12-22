@@ -44,6 +44,8 @@ enum Roll { LEFT, RIGHT, SWITCH, NOROLL, ANY, ROLLS };
 inline bool isBall(int d) { return d >= TOUCH && d <= RECOVER; }
 inline bool isHold(int d) { return d == HOVER || d == BURST; }
 inline bool valid(int d, int r) { return isBall(d) == (r == ANY) && !(d == BURST && r == NOROLL); }
+// In a match the flip is gone about 1.5 s after the jump, so by the time you settle a ball you have none. Touch is quick enough to still have it.
+inline bool startsWithFlip(int d, bool always) { return d != RESET && (always || !isBall(d) || d == TOUCH); }
 inline const char* drillName(int d) { static const char* n[] = {"AIM", "HOVER", "GATES", "TOUCH", "CATCH", "CARRY", "RESET", "SCORE", "RECOVER", "BURST"}; return n[d]; }
 inline const char* rollName(int r) { static const char* n[] = {"LEFT", "RIGHT", "SWITCH", "NO ROLL", "FREE"}; return n[r]; }
 

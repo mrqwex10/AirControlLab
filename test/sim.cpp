@@ -199,6 +199,7 @@ int main() {
 
     { Trainer u(3); u.skill[AIM][LEFT].level = 3; check(!u.unlocked(HOVER, LEFT) && u.unlocked(BURST, LEFT) && !u.unlocked(BURST, SWITCH) && !valid(BURST, NOROLL), "burst comes before rolling hover");
       u.skill[BURST][LEFT].level = 3; check(u.unlocked(HOVER, LEFT), "burst level 3 opens hover"); u.skill[BURST][LEFT].level = 1; u.skill[HOVER][LEFT].level = 2; check(u.unlocked(HOVER, LEFT), "a hover that already works stays open"); }
+    check(!startsWithFlip(SCORE, false) && !startsWithFlip(CATCH, false) && !startsWithFlip(CARRY, false) && !startsWithFlip(RECOVER, false) && startsWithFlip(TOUCH, false) && startsWithFlip(SCORE, true) && !startsWithFlip(RESET, true), "flip: gone after settling the ball, unless switched on; never free in Reset");
     std::stringstream ss; tr.skill[2][1] = {4.5f, 9, 6}; tr.save(ss); Trainer t2(1); check(t2.load(ss) && t2.skill[2][1].level == 4.5f && t2.skill[2][1].wins == 6, "progress saves and loads");
     std::stringstream oldf("acl2 7\n3.5 12 6\n1.25 24 7\n1 36 14\n4.5 18 12\n1 18 4\n1 0 0\n1 0 0\n4.25 18 11\n1 0 0\n1 0 0\n1 0 0\n3 6 5\n"); Trainer t3(1);
     check(t3.load(oldf) && t3.bestCombo == 7 && t3.skill[AIM][NOROLL].level == 4.5f && t3.skill[HOVER][LEFT].trials == 18 && t3.skill[GATES][NOROLL].wins == 5 && t3.skill[CARRY][ANY].level == 1, "progress from before the ball drills carries over");

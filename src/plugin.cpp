@@ -34,6 +34,7 @@ class AirControlLab : public BakkesMod::Plugin::BakkesModPlugin, public BakkesMo
     acl::Opts opts;
     std::unique_ptr<acl::Audio> audio;
     bool audioOk = false, open = false;
+    int flipLogged = -1;
     std::chrono::steady_clock::time_point prev;
     std::filesystem::path dir;
 
@@ -67,6 +68,7 @@ public:
         cvar("acl_drill", opts.drill, "Drill when coach is off: 0 aim, 1 hover, 2 gates, 3 touch, 4 catch, 5 carry, 6 reset, 7 score, 8 recover, 9 burst", 0, 9, true);
         cvar("acl_roll", opts.roll, "Roll mode when coach is off: 0 left, 1 right, 2 switch, 3 no roll", 0, 3, true);
         cvar("acl_guide", opts.guide, "Stick guide: 0 fades by level 5, 1 always, 2 off", 0, 2, false);
+        cvar("acl_flip", opts.flip, "Start Catch, Carry, Score and Recover with a flip", false);
         cvar("acl_grid", opts.grid, "Show the level grid", false);
         cvar("acl_sound", opts.sound, "Sound cues", false);
         cvar("acl_beat", opts.beat, "Tick when the target passes over the roof", false);
@@ -213,9 +215,15 @@ private:
             car.SetRotation(Rotator(int(out.pitch * CONST_RadToUnrRot), int(out.yaw * CONST_RadToUnrRot), int(out.roll * CONST_RadToUnrRot)));
             car.SetAngularVelocity(Vector(0, 0, 0), false);
             ball.SetAngularVelocity(Vector(0, 0, 0), false);
-            // Every attempt starts with a flip, except resets, where the flip has to be earned.
-            const bool used = live.tr.drill == acl::RESET;
+        }
+        // Set during the whole countdown: a car that was just on its wheels gets its flip back a moment later.
+        if (out.teleport || (acl::isBall(live.tr.drill) && live.tr.phase == acl::Trainer::READY)) {
+            const bool used = !acl::startsWithFlip(live.tr.drill, opts.flip);
             car.SetbJumped(used); car.SetbDoubleJumped(used);
+        }
+        if ((live.tr.events & acl::EV_GO) && live.tr.drill != flipLogged) { // once per drill, to check it in the console
+            flipLogged = live.tr.drill;
+            cvarManager->log(std::string("Air Control Lab: ") + acl::drillName(flipLogged) + (car.HasFlip() ? " starts with a flip" : " starts without a flip"));
         }
         if (out.teleport || out.pin) { car.SetLocation(bm(out.pos)); car.SetVelocity(bm(out.vel)); }
         BoostWrapper boost = car.GetBoostComponent();
@@ -243,4 +251,4 @@ private:
     }
 };
 
-BAKKESMOD_PLUGIN(AirControlLab, "Air Control Lab", "1.4", PLUGINTYPE_FREEPLAY)
+BAKKESMOD_PLUGIN(AirControlLab, "Air Control Lab", "1.5", PLUGINTYPE_FREEPLAY)
