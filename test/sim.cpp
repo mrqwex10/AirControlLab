@@ -1,0 +1,192 @@
+// Flies every drill with a simulated Rocket League car to check directions, scoring and that each level is beatable.
+#include "../src/core.h"
+#include <atomic>
+#include <cstdio>
+#include <string>
+#include <thread>
+#include <vector>
+#include <map>
+#include <sstream>
+using namespace acl;
+
+// Aerial torque/drag constants as measured by the RLBot community. Angular velocity is in world space.
+struct Car {
+    V3 pos{0, 0, 1000}, vel, w; Basis b = basisFrom(0, PI / 2, 0);
+    void step(float p, float y, float r, bool boost, float dt) {
+        V3 l{dot(w, b.f), dot(w, b.r), dot(w, b.u)};
+        V3 t{-36.08f * r - 4.47f * l.x, -12.146f * p - 2.798f * l.y * (1 - std::fabs(p)), 8.92f * y - 1.886f * l.z * (1 - std::fabs(y))};
+        w = w + (b.f * t.x + b.r * t.y + b.u * t.z) * dt;
+        if (len(w) > 5.5f) w = norm(w) * 5.5f;
+        auto rot = [&](V3 v) { float a = len(w) * dt; if (a < 1e-7f) return v; V3 k = norm(w);
+            return v * std::cos(a) + cross(k, v) * std::sin(a) + k * (dot(k, v) * (1 - std::cos(a))); };
+        b.f = norm(rot(b.f)); b.r = rot(b.r); b.r = norm(b.r - b.f * dot(b.r, b.f)); b.u = cross(b.f, b.r);
+        vel = vel + V3{0, 0, -GRAVITY * dt};
+        if (boost && pos.z > 20) vel = vel + b.f * (1058.f * dt);
+        if (len(vel) > 2300) vel = norm(vel) * 2300;
+        pos = pos + vel * dt;
+        if (pos.z < 17) { pos.z = 17; vel = vel * .98f; vel.z = 0; } // no driving here: a landed car just stops
+    }
+};
+// Ball with the community-measured hit model: a plain collision plus Psyonix's extra push away from the car.
+struct Ball {
+    V3 pos, vel; int cool = 0;
+    void step(Car& c, float dt) {
+        vel = vel * (1 - .0305f * dt) + V3{0, 0, -GRAVITY * dt}; pos = pos + vel * dt;
+        if (pos.z < BALL_R) { pos.z = BALL_R; if (vel.z < 0) vel.z *= -.6f; }
+        V3 o = c.pos + c.b.f * 13.9f + c.b.u * 20.8f, d = pos - o;
+        V3 q = o + c.b.f * std::clamp(dot(d, c.b.f), -59.f, 59.f) + c.b.r * std::clamp(dot(d, c.b.r), -42.f, 42.f) + c.b.u * std::clamp(dot(d, c.b.u), -18.f, 18.f);
+        V3 n = pos - q; float gap = len(n); if (cool) cool--;
+        if (gap >= BALL_R) return;
+        n = norm(n); pos = q + n * BALL_R; V3 rel = vel - c.vel; float vn = dot(rel, n);
+        if (vn < 0) { float j = -vn * (30.f * 180 / 210); vel = vel + n * (j / 30); c.vel = c.vel - n * (j / 180); }
+        if (!cool) { V3 h = pos - c.pos; h.z *= .35f; h = norm(h); h = norm(h - c.b.f * (.35f * dot(h, c.b.f))); float r = std::min(4600.f, len(rel)); vel = vel + h * (r * (r < 500 ? .65f : .55f)); }
+        cool = 3;
+    }
+};
+void apply(const Output& o, Car& c, Ball& b) {
+    if (o.teleport) { c = Car{}; c.pos = o.pos; c.b = basisFrom(o.pitch, o.yaw, o.roll); }
+    if (o.pin) { c.pos = o.pos; c.vel = o.vel; }
+    if (o.setBall) { b.pos = o.ball; b.vel = o.ballVel; }
+}
+enum Pilot { GOOD, WRONGWAY, IGNORES_ROLL, IDLE };
+struct Res { std::map<std::string,int> notes; int n = 0, win = 0; float t = 0, acc = 0; int accN = 0; };
+
+Res run(int d, int r, float level, Pilot who, int trials, unsigned seed) {
+    Trainer tr(seed); tr.skill[d][r].level = level; tr.select(d, r);
+    Car c; Ball ball; Res res; float p = 0, y = 0, ro = 0, on = 0, tot = 0; // on/tot: pilot's own roll share, so it can feather on big turns
+    for (int i = 0; i < 120 * 60 * 90 && res.n < trials; i++) {
+        Input in{c.pos, c.vel, c.b, p, y, ro, c.pos.z < 20, 1 / 120.f, ball.pos, ball.vel}; Output o;
+        if (tr.tick(in, o)) { res.n++; res.win += tr.last.success; if (!tr.last.success) res.notes[tr.last.note]++; res.t += tr.last.time;
+            if (tr.last.stickAcc >= 0) { res.acc += tr.last.stickAcc; res.accN++; }
+            tr.skill[d][r].level = level; }
+        apply(o, c, ball);
+        float s = who == WRONGWAY ? -1.f : who == IDLE ? 0.f : 1.f;
+        p = tr.guidePitch * s; y = tr.guideYaw * s;
+        V3 want = tr.wantedAccel(in);
+        ro = who == IDLE ? 0.f : (who == IGNORES_ROLL ? 1.f : (float)tr.required());
+        if (tr.liveT < .02f) on = tot = 0;
+        if (who == GOOD && d == GATES && tr.errDeg > 30 && tot > .3f && on / tot > .78f) ro = 0;
+        tot += 1 / 120.f; if (ro != 0) on += 1 / 120.f;
+        bool boost = tr.phase == Trainer::LIVE && dot(want, c.b.f) > 529.f;
+        c.step(p, y, ro, boost, 1 / 120.f); if (isBall(d)) ball.step(c, 1 / 120.f);
+    }
+    return res;
+}
+int fails = 0;
+void check(bool ok, const char* what) { printf("%s %s\n", ok ? "  ok  " : " FAIL ", what); fails += !ok; }
+
+int main() {
+    Basis b0 = basisFrom(0, 0, 0), br = basisFrom(0, 0, .5f), bp = basisFrom(.5f, 0, 0);
+    check(b0.r.y > .99f && b0.u.z > .99f, "basis: level car");
+    check(br.r.z < 0, "basis: positive roll drops the right side");
+    check(bp.f.z > 0, "basis: positive pitch lifts the nose");
+    Car c1; for (int i = 0; i < 30; i++) c1.step(1, 0, 0, false, 1 / 120.f); check(c1.b.f.z > 0, "sim: pitch + lifts nose");
+    Car c2; for (int i = 0; i < 30; i++) c2.step(0, 1, 0, false, 1 / 120.f); check(c2.b.f.x < 0, "sim: yaw + turns right");
+    Car c3; for (int i = 0; i < 10; i++) c3.step(0, 0, 1, false, 1 / 120.f); check(c3.b.r.z < 0, "sim: roll + rolls right");
+
+    puts("\ngood pilot: win% (avg seconds)   level 1 / 4 / 7 / 10");
+    // Every combination is independent, so run them side by side. Leaves two cores free.
+    const float levels[] = {1, 4, 7, 10};
+    Res res[DRILLS][ROLLS][4]; std::atomic<int> job{0}; std::vector<std::thread> pool;
+    for (unsigned k = 0, n = std::max(3u, std::thread::hardware_concurrency()) - 2; k < n; k++) pool.emplace_back([&] {
+        for (int j; (j = job++) < DRILLS * ROLLS * 4;) { int d = j / (ROLLS * 4), r = j / 4 % ROLLS; if (valid(d, r) && d != RESET) res[d][r][j % 4] = run(d, r, levels[j % 4], GOOD, 300, 7); } });
+    for (auto& t : pool) t.join();
+    for (int d = 0; d < DRILLS; d++) for (int r = 0; r < ROLLS; r++) {
+        if (!valid(d, r) || d == RESET) continue;
+        printf("%-6s %-8s", drillName(d), rollName(r));
+        for (int i = 0; i < 4; i++) { const Res& x = res[d][r][i];
+            printf("  %3d%% (%.1f)", x.n ? 100 * x.win / x.n : -1, x.t / std::max(1, x.n));
+            if (x.n < 100 || (!isBall(d) && x.win < x.n * (i < 3 ? .85f : .75f))) { fails++; printf("!"); } }
+        for (auto& n : res[d][r][2].notes) printf("  [%s x%d]", n.first.c_str(), n.second);
+        puts("");
+    }
+    puts("");
+    Res g = run(AIM, LEFT, 3, GOOD, 40, 3), w = run(AIM, LEFT, 3, WRONGWAY, 40, 3);
+    printf("stick accuracy: good %.0f%%, reversed %.0f%%\n", 100 * g.acc / std::max(1, g.accN), 100 * w.acc / std::max(1, w.accN));
+    check(g.acc / g.accN > .95f, "good stick scores high"); check(w.acc / std::max(1, w.accN) < .1f && w.win < 4, "reversed stick scores low and loses");
+    for (int d : {AIM, HOVER, GATES, BURST}) check(run(d, LEFT, 2, IGNORES_ROLL, 20, 5).win == 0, "rolling right never passes a LEFT drill");
+    for (int d = 0; d < DRILLS; d++) check(run(d, isBall(d) ? ANY : d == BURST ? LEFT : NOROLL, 4, IDLE, 20, 5).win <= 6, "doing nothing does not pass");
+    for (int d = 0; d < DRILLS; d++) { // idle time is not scored, and play resumes on the first touch
+        const int r = isBall(d) ? ANY : LEFT; Trainer tr(5); tr.skill[d][r].level = 4; tr.select(d, r); Car c; Ball ball; int scored = 0;
+        for (int i = 0; i < 120 * 60; i++) {
+            Input in{c.pos, c.vel, c.b, 0, 0, 0, c.pos.z < 20, 1 / 120.f, ball.pos, ball.vel}; Output o; scored += tr.tick(in, o);
+            apply(o, c, ball); c.step(0, 0, 0, false, 1 / 120.f); if (isBall(d)) ball.step(c, 1 / 120.f);
+        }
+        bool held = tr.waiting && !scored && tr.skill[d][r].level == 4 && tr.skill[d][r].trials == 0;
+        for (int i = 0; i < 180; i++) { Input in{c.pos, c.vel, c.b, 0, 0, -1, false, 1 / 120.f, ball.pos, ball.vel}; Output o; tr.tick(in, o); apply(o, c, ball); }
+        check(held && !tr.waiting && tr.phase == Trainer::LIVE, "idle attempts are not scored; a touch resumes");
+    }
+
+    { // Combos, cues
+        Trainer tr(5); tr.select(AIM, LEFT); Car c; int ok = 0, holds = 0, locks = 0, beats = 0; bool match = true;
+        for (int i = 0; i < 120 * 40; i++) {
+            Input in{c.pos, c.vel, c.b, tr.guidePitch, tr.guideYaw, -1, false, 1 / 120.f}; Output o;
+            tr.tick(in, o); ok += !!(tr.events & EV_SUCCESS); holds += !!(tr.events & EV_HOLD); locks += !!(tr.events & EV_LOCK); beats += !!(tr.events & EV_BEAT);
+            if (tr.events & EV_FAIL) match &= tr.combo == 0;
+            c.pos = o.pos; c.vel = {}; c.step(tr.guidePitch, tr.guideYaw, -1, false, 1 / 120.f);
+        }
+        printf("40 s of aim: %d hits, best combo %d, %d lock cues, %d hold ticks, %d beats\n", ok, tr.bestCombo, locks, holds, beats);
+        check(ok > 10 && tr.bestCombo > 5 && match, "combo counts hits and resets on a miss");
+        check(locks >= ok && holds >= ok * 3 && beats > 5, "timing cues fire");
+        Trainer h(5); h.select(HOVER, SWITCH); h.skill[HOVER][SWITCH].level = 4; h.start(); h.select(HOVER, SWITCH); int soon = 0, dir = 0;
+        for (int i = 0; i < 120 * 8; i++) { Input in; in.pos = {0, 0, 1000}; in.b = basisFrom(1, 0, 0); Output o; if (h.tick(in, o)) break; soon += !!(h.events & EV_SWITCH_SOON); dir += !!(h.events & (EV_LEFT | EV_RIGHT)); }
+        printf("hover switch: %d warnings, %d direction cues\n", soon, dir); check(soon == 4 && dir == 3, "two warnings before each switch");
+    }
+
+    { // Ball drills with scripted cars, so every ending is reached on purpose.
+        auto play = [](int d, float level, auto move) { // move(trainer, input, time) edits what the trainer sees next
+            Trainer tr(9); tr.skill[d][ANY].level = level; tr.select(d, ANY); Input in; in.b = basisFrom(0, PI / 2, 0); in.yaw = 1; unsigned ev = 0;
+            for (int i = 0; i < 120 * 14; i++) {
+                Output o; if (tr.tick(in, o)) return std::make_pair(tr.last, ev | tr.events); ev |= tr.events;
+                if (o.teleport || o.pin) { in.pos = o.pos; in.vel = o.vel; } if (o.setBall) { in.ball = o.ball; in.ballVel = o.ballVel; }
+                in.ballVel.z -= GRAVITY / 120; in.ball = in.ball + in.ballVel * (1 / 120.f); in.wheels = 0;
+                if (tr.phase == Trainer::LIVE) move(tr, in, tr.liveT);
+            }
+            return std::make_pair(Trial{}, 0u); };
+        auto is = [](const std::pair<Trial, unsigned>& r, bool ok, const char* note) { bool m = r.first.success == ok && r.first.note.rfind(note, 0) == 0; if (!m) printf("   got: %d '%s'\n", r.first.success, r.first.note.c_str()); return m; };
+        auto hit = [](Input& in, V3 v) { in.pos = in.ball - norm(v) * 140; in.ballVel = v; };
+        bool once; auto shoot = [&](float speed, float side, float sign) { once = false; return play(TOUCH, 3, [&](Trainer& t, Input& in, float x) { if (x > 1 && !once) { once = true; V3 r = norm(cross(t.next.n, {0, 0, 1})); hit(in, (norm(t.next.n + V3{0, 0, .12f}) * sign + r * side) * speed); } }); };
+        auto r = shoot(1500, 0, 1); check(is(r, true, "THROUGH") && (r.second & EV_TOUCH) && r.first.metric > .7f, "touch: a clean hit goes through the ring");
+        check(is(shoot(1500, 1, 1), false, "WIDE"), "touch: off target is wide"); check(is(shoot(1200, 0, -1), false, "WRONG WAY"), "touch: backwards is wrong way"); check(is(shoot(250, 0, 1), false, "TOO SOFT") || is(shoot(250, 0, 1), false, "WRONG WAY"), "touch: a weak hit fails");
+        check(is(play(TOUCH, 3, [](Trainer&, Input&, float) {}), false, "NO TOUCH"), "touch: missing the ball fails");
+        auto carry = [&](int taps, float leave) { int n = 0; return play(CARRY, 1, [&, n](Trainer&, Input& in, float x) mutable { in.pos = in.ball - V3{0, 130, 90}; if (n < taps && x > .4f * (n + 1)) { n++; in.ballVel = in.ballVel + V3{0, 60, 330}; } else if (n >= taps) in.ballVel.z = std::max(in.ballVel.z, 0.f); if (x > leave) in.pos = in.ball - V3{0, 900, 0}; }); };
+        check(is(carry(3, 99), true, "CARRIED"), "carry: staying close with enough taps passes"); check(is(carry(3, 1.2f), false, "LOST THE BALL"), "carry: leaving the ball fails");
+        check(!carry(0, 99).first.success, "carry: no taps never passes");
+        auto grab = [&](bool keep) { bool done = false; return play(CATCH, 2, [&, done](Trainer& t, Input& in, float x) mutable { if (x > 1.6f && !done) { done = true; hit(in, {0, 500, 450}); } else if (done && keep) in.pos = in.ball - V3{0, 130, 90}; else if (done) in.pos = in.ball - V3{0, 2000 * (x - 1.6f) + 140, 0}; (void)t; }); };
+        check(is(grab(true), true, "CAUGHT"), "catch: soft and close passes"); check(is(grab(false), false, "BOUNCED AWAY"), "catch: a ball that gets away fails");
+        auto across = [&](int d) { bool done = false; return play(d, 3, [&, done](Trainer&, Input& in, float x) mutable { if (x > 1.6f && !done) { done = true; hit(in, {900, 0, 300}); } else if (done) { in.pos = in.ball - V3{0, 130, 90}; in.ballVel.z = 0; } }); };
+        check(is(across(CATCH), false, "NOT TOWARD GOAL") && is(across(SCORE), false, "NOT TOWARD GOAL"), "catch, score: staying close while going sideways does not pass");
+        check(is(play(CARRY, 1, [](Trainer&, Input& in, float x) { in.pos = in.ball - V3{0, 130, 90}; in.ballVel = {900, 0, std::fmod(x, .4f) < .01f ? 60.f : in.ballVel.z < 0 ? 0 : in.ballVel.z}; }), false, "NOT TOWARD GOAL"), "carry: dribbling sideways does not pass");
+        auto goal = [&](float aim, bool control, bool finish) { int n = 0; return play(SCORE, 3, [&, n](Trainer& t, Input& in, float x) mutable {
+            if (!n && x > 1.6f) { n = 1; hit(in, control ? V3{0, 400, 450} : V3{0, 2500, 100}); }
+            else if (n == 1 && !control) in.pos = in.ball - V3{0, 1500, 0};
+            else if (n == 1 && !t.controlled) in.pos = in.ball - V3{0, 130, 90};
+            else if (n == 1 && finish) { n = 2; V3 to = V3{aim, GOAL_Y, 300} - in.ball; float T = len(to) / 2000; hit(in, to * (1 / T) + V3{0, 0, .5f * GRAVITY * T}); }
+            else if (n == 1) in.pos = in.ball - V3{0, 600, 0}; }); };
+        r = goal(0, true, true); check(is(r, true, "GOAL") && (r.second & EV_LOCK), "score: control, then a shot on target is a goal");
+        check(is(goal(2200, true, true), false, "MISSED THE GOAL"), "score: a shot past the post misses"); check(is(goal(0, false, true), false, "BOUNCED AWAY") || is(goal(0, false, true), false, "CONTROL IT FIRST"), "score: booming the first touch fails");
+        check(!goal(0, true, false).first.success, "score: control without a finish fails");
+        check(is(play(RECOVER, 3, [&](Trainer&, Input& in, float x) { if (x > 1) hit(in, {0, 900, 100}); }), true, "RECOVERED"), "recover: touching the ball passes"); check(is(play(RECOVER, 3, [](Trainer&, Input& in, float x) { in.grounded = x > 1; }), false, "HIT THE FLOOR"), "recover: landing fails");
+        auto reset = [&](int wheels) { return play(RESET, 5, [=](Trainer&, Input& in, float x) { if (x > 1) { in.b = basisFrom(0, PI / 2, PI); in.pos = in.ball - V3{0, 0, 115}; in.wheels = wheels; if (!wheels) in.ballVel.z += 80; } }); };
+        r = reset(4); check(is(r, true, "FLIP RESET") && r.first.metric > .95f, "reset: four wheels on the ball passes"); check(is(reset(0), false, "NO RESET"), "reset: touching without the wheels fails");
+    }
+
+    // Coach: a player who is strong on RIGHT and weak elsewhere should be sent to the weak side.
+    int cnt[ROLLS] = {}; Trainer tr(11); tr.skill[AIM][RIGHT].level = 7;
+    for (int i = 0; i < 4000; i++) { tr.start(); if (tr.drill == AIM) cnt[tr.rollMode]++; }
+    printf("coach picks: left %d right %d switch %d none %d\n", cnt[0], cnt[1], cnt[2], cnt[3]);
+    int ball = 0, mixed = 0, bad3 = 0; for (int f : {1, 2, 0}) for (int i = 0; i < 1000; i++) { tr.focus = f; tr.start(); bad3 += !tr.unlocked(tr.drill, tr.rollMode) || (f == 1 && isBall(tr.drill)) || (f == 2 && !isBall(tr.drill)); if (!f) { mixed++; ball += isBall(tr.drill); } }
+    check(!bad3 && ball == mixed / 2, "coach focus: car only, ball only, or both in turn"); tr.focus = 0;
+    check(cnt[LEFT] > cnt[RIGHT] * 5, "coach favours the weak side");
+    tr.skill[BURST][RIGHT].level = 3; check(!tr.unlocked(HOVER, LEFT) && tr.unlocked(HOVER, RIGHT), "hover unlocks per side");
+
+    { Trainer u(3); u.skill[AIM][LEFT].level = 3; check(!u.unlocked(HOVER, LEFT) && u.unlocked(BURST, LEFT) && !u.unlocked(BURST, SWITCH) && !valid(BURST, NOROLL), "burst comes before rolling hover");
+      u.skill[BURST][LEFT].level = 3; check(u.unlocked(HOVER, LEFT), "burst level 3 opens hover"); u.skill[BURST][LEFT].level = 1; u.skill[HOVER][LEFT].level = 2; check(u.unlocked(HOVER, LEFT), "a hover that already works stays open"); }
+    std::stringstream ss; tr.skill[2][1] = {4.5f, 9, 6}; tr.save(ss); Trainer t2(1); check(t2.load(ss) && t2.skill[2][1].level == 4.5f && t2.skill[2][1].wins == 6, "progress saves and loads");
+    std::stringstream oldf("acl2 7\n3.5 12 6\n1.25 24 7\n1 36 14\n4.5 18 12\n1 18 4\n1 0 0\n1 0 0\n4.25 18 11\n1 0 0\n1 0 0\n1 0 0\n3 6 5\n"); Trainer t3(1);
+    check(t3.load(oldf) && t3.bestCombo == 7 && t3.skill[AIM][NOROLL].level == 4.5f && t3.skill[HOVER][LEFT].trials == 18 && t3.skill[GATES][NOROLL].wins == 5 && t3.skill[CARRY][ANY].level == 1, "progress from before the ball drills carries over");
+    std::string v3 = "acl3 11\n"; for (int i = 0; i < 35; i++) v3 += i == 34 ? "4.5 78 52\n" : "1.25 42 22\n"; std::stringstream v3s(v3); Trainer t4(1);
+    check(t4.load(v3s) && t4.bestCombo == 11 && t4.skill[RESET][ANY].wins == 52 && t4.skill[AIM][LEFT].trials == 42 && t4.skill[SCORE][ANY].trials == 0, "progress from 1.1 carries over");
+    std::stringstream bad("acl4 3\n1 2"); check(!t2.load(bad) && t2.skill[2][1].level == 4.5f, "damaged file is rejected, progress kept");
+    printf("\n%s\n", fails ? "FAILED" : "ALL PASSED"); return fails;
+}

@@ -1,0 +1,14 @@
+build/
+third_party/imgui/*
+!third_party/imgui/LICENSE.txt
+!third_party/imgui/im*.h
+!third_party/imgui/imgui.cpp
+!third_party/imgui/imgui_draw.cpp
+!third_party/imgui/imgui_widgets.cpp
+!third_party/imgui/imgui_impl_dx11.cpp
+third_party/imgui/imguivariouscontrols.h
+third_party/imgui/imgui_additions.h
+third_party/imgui/imgui_rangeslider.h
+third_party/imgui/imgui_searchablecombo.h
+third_party/imgui/imgui_timeline.h
+third_party/imgui/imgui_impl_win32.h

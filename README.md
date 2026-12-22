@@ -1,0 +1,60 @@
+# Air Control Lab
+
+A Rocket League training plugin for BakkesMod. It trains air roll and ball control in freeplay, gets harder as you improve, and spends more time on what you are worst at.
+
+![HUD preview](docs/preview.png)
+
+*HUD preview, drawn outside the game.*
+
+## Install
+
+You need Rocket League on Windows and [BakkesMod](https://bakkesmod.com).
+
+1. Download `AirControlLab.zip` from the [latest release](https://github.com/mrqwex10/AirControlLab/releases/latest) and unzip it.
+2. Press Windows + R, paste `%APPDATA%\bakkesmod\bakkesmod\plugins` and press Enter. Copy `AirControlLab.dll` into that folder.
+3. Start BakkesMod, then start Rocket League without anti-cheat. On Epic: Library, right-click Rocket League, "Launch without Anti-Cheat", then "No" on the notice.
+4. In the game press F6 to open the console and enter `plugin load aircontrollab`. To load it every time, also enter `writeplugins`.
+
+BakkesMod does not run with anti-cheat on. To play online, close the game and launch it normally.
+
+## Use
+
+1. Open freeplay.
+2. Press F2, open the Plugins tab, pick Air Control Lab and start. `acl_toggle` in the F6 console does the same.
+3. Follow the one-line instruction at the top of the screen. The coach picks the drills, or turn it off and pick one yourself.
+
+This is an early version. Bug reports and "this drill feels wrong" are both welcome under [Issues](https://github.com/mrqwex10/AirControlLab/issues).
+
+## Drills
+
+Car drills, trained per roll mode (left, right, switch, no roll):
+- Aim: point the nose into the ring while rolling
+- Burst: hold position, rolling only in short bursts; the rests shrink until it becomes Hover
+- Hover: hold position while rolling
+- Gates: fly through rings while rolling
+
+Ball drills, roll however you like:
+- Touch: hit the ball on the white spot to send it through a ring
+- Catch: meet a pass, touch it softly toward the goal and stay close
+- Carry: air dribble toward the goal
+- Reset: put all four wheels on the ball
+- Score: control a pass toward the goal, then finish it in the real goal
+- Recover: start falling and pointing the wrong way, get back to the ball
+
+In Catch, Carry and Score, staying close only counts while the ball heads for the goal. Passes start on that line and cross it more at higher levels.
+
+The coach unlocks Carry at Catch level 2.5 and Reset at Touch level 2.5, Score at Catch level 2.5, and rolling Hover at Burst level 3. Any drill can be picked by hand in F2 > Plugins.
+
+## Building it yourself
+
+Needs Visual Studio Build Tools 2022 (C++) and BakkesMod installed, which includes the plugin SDK.
+
+- `src/core.h` drills, scoring, levels, coach, stick guide (no game code)
+- `src/hud.h` overlay and settings page, `src/audio.h` sounds, `src/plugin.cpp` BakkesMod side
+- `build.bat` builds `build/AirControlLab.dll`; copy it to `%APPDATA%\bakkesmod\bakkesmod\plugins`
+- `test.bat` flies every drill with a simulated car and ball, `test\audio.bat` checks sound, `preview.bat` renders the HUD to `build/preview_*.png`
+
+Console: `plugin load aircontrollab`, `acl_toggle`, `acl_skip`.
+Progress and every attempt are saved in `%APPDATA%\bakkesmod\bakkesmod\data\aircontrollab`.
+
+Uses [Dear ImGui](https://github.com/ocornut/imgui) 1.75 (MIT, see `third_party/imgui/LICENSE.txt`). Not affiliated with Psyonix or Epic Games.
