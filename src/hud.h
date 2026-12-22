@@ -25,7 +25,7 @@ inline std::string goalText(const Trainer& t) {
     const std::string roll = r == 0 ? "No air roll. " : t.rollMode == SWITCH ? "Air roll " + side + " now, then switch when told. " : "Hold air roll " + side + " the whole time. ";
     switch (t.drill) {
     case BURST: return std::string("Stay inside the circle. ") + (t.rollMode == LEFT ? "Roll left" : t.rollMode == RIGHT ? "Roll right" : "Roll") + " only when told, then let go and settle.";
-    case SCORE: return t.controlled ? "Now hit it into the goal." : "Touch it softly toward the goal, stay close, then score.";
+    case SCORE: return t.controlled ? t.doubleOn() ? "Off the backboard: hit it in." : "Now hit it into the goal. A double tap off the backboard counts too." : "Touch it softly toward the goal, stay close, then score.";
     case RECOVER: return "You are falling the wrong way. Turn, boost and touch the ball.";
     case AIM: return roll + "Steer with the stick to put the white dot in the ring.";
     case HOVER: return roll + "Steer and boost to stay inside the circle.";
@@ -156,7 +156,7 @@ private:
                 line3(s.in.pos, ball, rgba(C_GOOD, .35f), 2);
             } else if (t.drill == SCORE && t.controlled) {
                 goal(C_GOOD, 1, 5);
-                if (!t.shot) { ring(ball, toCam, 112, C_GOOD, .9f, 4); line3(ball, {0, GOAL_Y, 250}, rgba(C_GOOD, .35f), 2); }
+                if (!t.shot || t.doubleOn()) { ring(ball, toCam, 112, C_GOOD, .9f, 4); line3(ball, {0, GOAL_Y, 250}, rgba(C_GOOD, .35f), 2); }
             } else {
                 goal(C_NONE, .45f, 2.5f);
                 const float keep = t.drill == SCORE ? scoreP(level).keep : t.drill == CATCH ? catchP(level).keep : carryP(level).keep, dist = len(ball - s.in.pos);
@@ -229,8 +229,8 @@ private:
         if (t.drill == AIM && t.holdT >= aimP(level).hold) text(cx, H * .30f, 44, sideColor(req), "KEEP ROLLING", 1, .5f);
         bar(cx - w / 2 + 22 * S, y + h - 16 * S, w - 44 * S, 6 * S, hover ? 1 - left : left, hover ? C_GOOD : left < .3f ? C_BAD : C_TEXT);
 
-        if (t.drill == SCORE && t.phase == Trainer::LIVE && t.controlled && !t.shot) text(cx, y + h + 50 * S, 34, C_GOOD, "NOW SCORE", 1, .5f);
-        if (t.phase == Trainer::LIVE && t.touches && !t.onLine) text(cx, y + h + 50 * S, 34, C_RIGHT, "TOWARD GOAL", 1, .5f);
+        if (t.drill == SCORE && t.phase == Trainer::LIVE && t.controlled && (!t.shot || t.doubleOn())) text(cx, y + h + 50 * S, 34, C_GOOD, t.doubleOn() ? "DOUBLE TAP" : "NOW SCORE", 1, .5f);
+        if (t.phase == Trainer::LIVE && t.touches && !t.onLine && !t.controlled) text(cx, y + h + 50 * S, 34, C_RIGHT, "TOWARD GOAL", 1, .5f);
         if (t.waiting) text(cx, H * .30f, 40, C_TEXT, "MOVE THE STICK TO START", 1, .5f);
         else if (t.phase == Trainer::READY) {
             float r = std::max(0.f, 1 - t.phaseT);

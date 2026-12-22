@@ -38,7 +38,7 @@ Ball drills, roll however you like:
 - Catch: meet a pass, touch it softly toward the goal and stay close
 - Carry: air dribble toward the goal
 - Reset: put all four wheels on the ball
-- Score: control a pass toward the goal, then finish it in the real goal
+- Score: control a pass toward the goal, then finish it in the real goal, straight in or as a double tap off the backboard; the setup changes every time
 - Recover: start falling and pointing the wrong way, get back to the ball
 
 In Catch, Carry and Score, staying close only counts while the ball heads for the goal. Passes start on that line and cross it more at higher levels.

@@ -27,12 +27,18 @@ struct Car {
         if (pos.z < 17) { pos.z = 17; vel = vel * .98f; vel.z = 0; } // no driving here: a landed car just stops
     }
 };
+inline void walls(V3& p, V3& v) { // end wall above and beside the goal, side walls, ceiling
+    if (p.y > GOAL_Y - BALL_R && v.y > 0 && !(std::fabs(p.x) < GOAL_X - BALL_R && p.z < GOAL_Z - BALL_R)) { p.y = GOAL_Y - BALL_R; v.y *= -.6f; }
+    if (std::fabs(p.x) > 4096 - BALL_R && p.x * v.x > 0) v.x *= -.6f;
+    if (p.z > 2044 - BALL_R && v.z > 0) v.z *= -.6f;
+}
 // Ball with the community-measured hit model: a plain collision plus Psyonix's extra push away from the car.
 struct Ball {
     V3 pos, vel; int cool = 0;
     void step(Car& c, float dt) {
         vel = vel * (1 - .0305f * dt) + V3{0, 0, -GRAVITY * dt}; pos = pos + vel * dt;
         if (pos.z < BALL_R) { pos.z = BALL_R; if (vel.z < 0) vel.z *= -.6f; }
+        walls(pos, vel);
         V3 o = c.pos + c.b.f * 13.9f + c.b.u * 20.8f, d = pos - o;
         V3 q = o + c.b.f * std::clamp(dot(d, c.b.f), -59.f, 59.f) + c.b.r * std::clamp(dot(d, c.b.r), -42.f, 42.f) + c.b.u * std::clamp(dot(d, c.b.u), -18.f, 18.f);
         V3 n = pos - q; float gap = len(n); if (cool) cool--;
@@ -139,7 +145,7 @@ int main() {
             for (int i = 0; i < 120 * 14; i++) {
                 Output o; if (tr.tick(in, o)) return std::make_pair(tr.last, ev | tr.events); ev |= tr.events;
                 if (o.teleport || o.pin) { in.pos = o.pos; in.vel = o.vel; } if (o.setBall) { in.ball = o.ball; in.ballVel = o.ballVel; }
-                in.ballVel.z -= GRAVITY / 120; in.ball = in.ball + in.ballVel * (1 / 120.f); in.wheels = 0;
+                in.ballVel.z -= GRAVITY / 120; in.ball = in.ball + in.ballVel * (1 / 120.f); walls(in.ball, in.ballVel); in.wheels = 0;
                 if (tr.phase == Trainer::LIVE) move(tr, in, tr.liveT);
             }
             return std::make_pair(Trial{}, 0u); };
@@ -165,6 +171,17 @@ int main() {
             else if (n == 1) in.pos = in.ball - V3{0, 600, 0}; }); };
         r = goal(0, true, true); check(is(r, true, "GOAL") && (r.second & EV_LOCK), "score: control, then a shot on target is a goal");
         check(is(goal(2200, true, true), false, "MISSED THE GOAL"), "score: a shot past the post misses"); check(is(goal(0, false, true), false, "BOUNCED AWAY") || is(goal(0, false, true), false, "CONTROL IT FIRST"), "score: booming the first touch fails");
+        auto tap = [&](bool second, float gap) { int n = 0; return play(SCORE, 3, [&, n, second, gap](Trainer& t, Input& in, float x) mutable {
+            if (!n && x > 1.6f) { n = 1; hit(in, V3{0, 400, 450}); }
+            else if (n == 1 && !t.controlled) in.pos = in.ball - V3{0, 130, 90};
+            else if (n == 1) { n = 2; V3 to = V3{0, GOAL_Y, 1300} - in.ball; float T = len(to) / 1500; hit(in, to * (1 / T) + V3{0, 0, .5f * GRAVITY * T}); }
+            else if (n == 2 && !t.doubleOn()) in.pos = in.ball - V3{0, gap, 0};
+            else if (n == 2 && second && in.ball.y < GOAL_Y - 400) { n = 3; V3 to = V3{0, GOAL_Y, 250} - in.ball; float T = len(to) / 1800; hit(in, to * (1 / T) + V3{0, 0, .5f * GRAVITY * T}); }
+            else if (n == 2) in.pos = in.ball - V3{0, 700, 0}; }); };
+        check(is(tap(true, 700), true, "DOUBLE TAP"), "score: off the backboard and in counts"); check(is(tap(false, 700), false, "MISSED THE GOAL"), "score: off the backboard without a second tap fails");
+        check(is(tap(false, 220), false, "MISSED THE GOAL"), "score: the backboard is not mistaken for a touch");
+        { Trainer v(4); v.select(SCORE, ANY); bool rep = false, in = true; int seen = 0, was = -1; for (int i = 0; i < 2000; i++) { v.skipTask(); Input q; Output o; v.tick(q, o); rep |= v.setup == was; was = v.setup; seen |= 1 << v.setup; in &= std::fabs(o.pos.x) < 3900 && std::fabs(o.pos.y) < 4900 && o.pos.z > 300 && std::fabs(o.ball.x) < 3950 && o.ball.y < 4900 && o.ball.y > -5000; }
+          check(!rep && seen == 31 && in, "score: five setups, never the same twice in a row, all inside the arena"); }
         check(!goal(0, true, false).first.success, "score: control without a finish fails");
         check(is(play(RECOVER, 3, [&](Trainer&, Input& in, float x) { if (x > 1) hit(in, {0, 900, 100}); }), true, "RECOVERED"), "recover: touching the ball passes"); check(is(play(RECOVER, 3, [](Trainer&, Input& in, float x) { in.grounded = x > 1; }), false, "HIT THE FLOOR"), "recover: landing fails");
         auto reset = [&](int wheels) { return play(RESET, 5, [=](Trainer&, Input& in, float x) { if (x > 1) { in.b = basisFrom(0, PI / 2, PI); in.pos = in.ball - V3{0, 0, 115}; in.wheels = wheels; if (!wheels) in.ballVel.z += 80; } }); };
