@@ -67,6 +67,7 @@ public:
         cvar("acl_focus", opts.focus, "What the coach trains: 0 both, 1 car drills, 2 ball drills", 0, 2, true);
         cvar("acl_drill", opts.drill, "Drill when coach is off: 0 aim, 1 hover, 2 gates, 3 touch, 4 catch, 5 carry, 6 reset, 7 score, 8 recover, 9 burst", 0, 9, true);
         cvar("acl_roll", opts.roll, "Roll mode when coach is off: 0 left, 1 right, 2 switch, 3 no roll", 0, 3, true);
+        cvar("acl_rank", opts.rank, "Your rank: 0 not set, 1 Diamond, 2 Champion, 3 GC, 4 SSL", 0, 4, true);
         cvar("acl_start", opts.start, "Where Catch and Score start when coach is off: 0 air, 1 ground, 2 wall, 3 mixed", 0, 3, true);
         cvar("acl_guide", opts.guide, "Stick guide: 0 fades by level 5, 1 always, 2 off", 0, 2, false);
         cvar("acl_flip", opts.flip, "Start Catch, Carry, Score and Recover with a flip", false);
@@ -150,6 +151,7 @@ private:
             return;
         }
         begin();
+        if (!opts.rank) gameWrapper->Toast("Air Control Lab", "Pick your rank in F2 > Plugins > Air Control Lab for the right difficulty.", "default", 6.f, ToastType_Info);
         if (!open) cvarManager->executeCommand(std::string("togglemenu ") + MENU, false);
     }
     void begin() {
@@ -158,6 +160,7 @@ private:
         live.tr.coach = opts.coach;
         live.tr.focus = opts.focus;
         live.tr.fromWant = opts.start;
+        live.tr.setRank(opts.rank);
         if (opts.coach) live.tr.start(); else live.tr.select(opts.drill, opts.roll);
         live.running = true;
         publish();
@@ -255,4 +258,4 @@ private:
     }
 };
 
-BAKKESMOD_PLUGIN(AirControlLab, "Air Control Lab", "1.6", PLUGINTYPE_FREEPLAY)
+BAKKESMOD_PLUGIN(AirControlLab, "Air Control Lab", "1.7", PLUGINTYPE_FREEPLAY)

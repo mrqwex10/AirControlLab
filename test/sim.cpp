@@ -1,5 +1,6 @@
 // Flies every drill with a simulated Rocket League car to check directions, scoring and that each level is beatable.
 #include "../src/core.h"
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <string>
@@ -76,8 +77,9 @@ void apply(const Output& o, Car& c, Ball& b) {
 enum Pilot { GOOD, WRONGWAY, IGNORES_ROLL, IDLE };
 struct Res { std::map<std::string,int> notes; int n = 0, win = 0; float t = 0, acc = 0; int accN = 0; };
 
-Res run(int d, int r, float level, Pilot who, int trials, unsigned seed) {
-    Trainer tr(seed); tr.skill[d][r].level = level; tr.select(d, r);
+Res run(int d, int r, float level, Pilot who, int trials, unsigned seed, int rank = NOT_SET, float lag = 0) { // lag: reaction time of a slower player
+    std::vector<std::array<float, 2>> past;
+    Trainer tr(seed); tr.rank = rank; tr.skill[d][r].level = level; tr.select(d, r);
     Car c; Ball ball; Res res; float p = 0, y = 0, ro = 0, on = 0, tot = 0; // on/tot: pilot's own roll share, so it can feather on big turns
     for (int i = 0; i < 120 * 60 * 90 && res.n < trials; i++) {
         Input in{c.pos, c.vel, c.b, p, y, ro, c.pos.z < 20, 1 / 120.f, ball.pos, ball.vel}; Output o;
@@ -87,6 +89,7 @@ Res run(int d, int r, float level, Pilot who, int trials, unsigned seed) {
         apply(o, c, ball);
         float s = who == WRONGWAY ? -1.f : who == IDLE ? 0.f : 1.f;
         p = tr.guidePitch * s; y = tr.guideYaw * s;
+        if (lag > 0) { past.push_back({p, y}); const size_t k = size_t(lag * 120); p = past.size() > k ? past[past.size() - 1 - k][0] : 0; y = past.size() > k ? past[past.size() - 1 - k][1] : 0; }
         V3 want = tr.wantedAccel(in);
         ro = who == IDLE ? 0.f : (who == IGNORES_ROLL ? 1.f : (float)tr.required());
         if (tr.liveT < .02f) on = tot = 0;
@@ -252,6 +255,27 @@ int main() {
         Trainer m(8); m.coach = false; m.fromWant = MIXED; int seen = 0; for (int i = 0; i < 60; i++) { m.select(CATCH, ANY); seen |= 1 << m.from; } m.select(TOUCH, ANY); check(seen == 7 && m.from == AIR, "takeoffs: mixed uses all three starts, other drills stay in the air");
         Trainer q(8); q.focus = 2; bool ok = true; for (int i = 0; i < 500; i++) { q.start(); ok &= q.from == AIR; } q.skill[CATCH][ANY].level = 3; q.skill[CATCH][LEFT].level = 3; q.skill[CATCH][RIGHT].level = q.skill[SCORE][LEFT].level = 3; seen = 0;
         for (int i = 0; i < 2000; i++) { q.start(); ok &= q.unlocked(q.drill, q.slot()) && q.rollMode == ANY; if (hasStarts(q.drill)) seen |= 1 << (q.drill == SCORE ? 3 + q.from : q.from); } check(ok && seen == 63, "takeoffs: the coach opens them step by step");
+    }
+
+    { // Ranks
+        struct T { int d, r, rank; Res x; }; std::vector<T> js; const int D[][2] = {{AIM, NOROLL}, {AIM, RIGHT}, {HOVER, NOROLL}, {GATES, NOROLL}, {TOUCH, ANY}, {CATCH, ANY}, {CARRY, ANY}, {RECOVER, ANY}};
+        for (auto& d : D) for (int k : {GC, CHAMP, DIAMOND}) js.push_back({d[0], d[1], k, {}});
+        std::vector<std::thread> crew; std::atomic<int> k{0};
+        for (unsigned i = 0, n = std::max(3u, std::thread::hardware_concurrency()) - 2; i < n; i++) crew.emplace_back([&] { for (int j; (j = k++) < int(js.size());) js[j].x = run(js[j].d, js[j].r, 1, GOOD, 150, 7, js[j].rank, .1f); });
+        for (auto& th : crew) th.join();
+        int sum[2] = {}; bool worse = false; puts("slow-reacting pilot at level 1, win%   GC / Champion / Diamond");
+        for (size_t j = 0; j < js.size(); j += 3) { int wr[3]; for (int i = 0; i < 3; i++) wr[i] = 100 * js[j + i].x.win / std::max(1, js[j + i].x.n); printf("%-8s %-8s %3d %3d %3d\n", drillName(js[j].d), rollName(js[j].r), wr[0], wr[1], wr[2]); sum[0] += wr[0]; sum[1] += wr[2]; worse |= wr[2] < wr[0] - 8; }
+        check(sum[1] > sum[0] && !worse, "ranks: lower ranks start easier, never harder");
+        bool same = true, open = true, flows = true, basics = true;
+        for (int rk = 0; rk < RANKS; rk++) {
+            Trainer v(3); v.rank = rk; v.select(AIM, LEFT); v.coach = true; v.cur().level = 4; same &= v.ez() == 0; v.cur().level = 1;
+            for (int f : {1, 2, 0}) for (int i = 0; i < 300; i++) { v.focus = f; v.start(); open &= v.unlocked(v.drill, v.slot()) && (v.rollMode == ANY) == isBall(v.drill); if (rk == DIAMOND) basics &= isBall(v.drill) ? v.drill != RESET : v.rollMode == NOROLL; }
+            Trainer u(5); u.rank = rk; for (int i = 0; i < 4000; i++) { u.start(); u.cur().level = std::min(10.f, u.cur().level + .25f); } // a player who keeps winning reaches everything
+            for (int d = 0; d < DRILLS; d++) for (int r = 0; r < ROLLS; r++) if (valid(d, r) || isTakeoff(d, r)) flows &= u.unlocked(d, r) && u.skill[d][r].level > 1;
+        }
+        check(same, "ranks: the help is gone by level 4"); check(open, "ranks: the coach always has something open to pick"); check(basics, "ranks: Diamond starts without air roll or flip resets"); check(flows, "ranks: every rank can reach every drill");
+        Trainer a(6), gc(6); gc.setRank(GC); bool eq = true; for (int d = 0; d < DRILLS; d++) for (int r = 0; r < ROLLS; r++) eq &= a.unlocked(d, r) == gc.unlocked(d, r); check(eq, "ranks: GC is the same as before");
+        gc.skill[SCORE][ANY] = {1.5f, 40, 20}; gc.setRank(SSL); bool kept = gc.skill[SCORE][ANY].level == 1.5f && gc.skill[AIM][LEFT].level == 3; gc.setRank(DIAMOND); check(kept && gc.skill[AIM][LEFT].level == 1 && gc.skill[SCORE][ANY].trials == 40, "ranks: SSL skips ahead only in drills never tried, progress is kept");
     }
 
     // Coach: a player who is strong on RIGHT and weak elsewhere should be sent to the weak side.

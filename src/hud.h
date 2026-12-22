@@ -8,7 +8,7 @@
 namespace acl {
 
 struct Cam { V3 pos; V3 f{1, 0, 0}, r{0, 1, 0}, u{0, 0, 1}; float cx = 960, cy = 540, fx = 800, fy = 800, w = 1920, h = 1080; };
-struct Opts { bool coach = true, grid = true, sound = true, beat = true, flip = false; int start = 0; int focus = 0, drill = 0, roll = 0, guide = 0; float scale = 1, volume = .6f; };
+struct Opts { bool coach = true, grid = true, sound = true, beat = true, flip = false; int start = 0, rank = 0; int focus = 0, drill = 0, roll = 0, guide = 0; float scale = 1, volume = .6f; };
 struct Snapshot { Trainer tr{1}; Input in; Cam cam; bool running = false; float trail[24][2] = {}; };
 
 inline ImU32 rgba(unsigned rgb, float a = 1) { return IM_COL32(rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, int(255 * std::clamp(a, 0.f, 1.f))); }
@@ -39,6 +39,8 @@ inline std::string goalText(const Trainer& t) {
 }
 
 inline std::string title(const Trainer& t) { return std::string(t.from == GROUND ? "Ground " : t.from == WALL ? "Wall " : "") + DRILL_UI[t.drill]; }
+inline const char* RANK_UI[] = {"Not set", "Diamond", "Champion", "GC", "SSL"};
+inline const int RANK_ORDER[] = {DIAMOND, CHAMP, GC, SSL};
 inline const int TAKEOFF_UI[] = {CATCH, SCORE};
 
 class Hud {
@@ -114,11 +116,11 @@ private:
     void world(float level, int req) {
         const V3 car = s.in.pos;
         if (t.drill == AIM) {
-            const float D = AIM_DIST, R = D * std::tan(aimP(level).tol);
-            const bool on = t.errDeg * DEG < aimP(level).tol && t.rollOk;
+            const float D = AIM_DIST, R = D * std::tan(aimP(level, t.ez()).tol);
+            const bool on = t.errDeg * DEG < aimP(level, t.ez()).tol && t.rollOk;
             V3 c = car + t.aimDir * D, nose = car + s.in.b.f * D;
             ring(c, t.aimDir, R, on ? C_GOOD : sideColor(req), 1, 4);
-            if (t.holdT > 0) ring(c, t.aimDir, R * 1.16f, C_GOOD, 1, 6, t.holdT / aimP(level).hold, false);
+            if (t.holdT > 0) ring(c, t.aimDir, R * 1.16f, C_GOOD, 1, 6, t.holdT / aimP(level, t.ez()).hold, false);
             line3(car + s.in.b.f * 90, nose, rgba(0xFFFFFF, .75f), 2.5f);
             ImVec2 p, q;
             if (project(nose, p)) {
@@ -140,7 +142,7 @@ private:
         } else if (isBall(t.drill)) {
             const V3 ball = s.in.ball, toCam = norm(s.cam.pos - ball);
             if (t.drill == TOUCH) {
-                const float R = touchP(level).radius;
+                const float R = touchP(level, t.ez()).radius;
                 ring(t.next.pos, t.next.n, R, C_GOOD, 1, 5);
                 ring(t.next.pos, t.next.n, R * .5f, C_GOOD, .25f, 1.5f, 1, false);
                 if (!t.touches) {
@@ -163,17 +165,17 @@ private:
                 if (!t.shot || t.doubleOn()) { ring(ball, toCam, 112, C_GOOD, .9f, 4); line3(ball, {0, GOAL_Y, 250}, rgba(C_GOOD, .35f), 2); }
             } else {
                 goal(C_NONE, .45f, 2.5f);
-                const float keep = t.drill == SCORE ? scoreP(level).keep : t.drill == CATCH ? catchP(level).keep : carryP(level).keep, dist = len(ball - s.in.pos);
+                const float keep = t.drill == SCORE ? scoreP(level, t.ez()).keep : t.drill == CATCH ? catchP(level, t.ez()).keep : carryP(level, t.ez()).keep, dist = len(ball - s.in.pos);
                 const bool live = t.phase == Trainer::LIVE && (t.drill == CARRY || t.touches);
                 const unsigned col = !live ? C_TEXT : dist < keep * .8f && t.onLine ? C_GOOD : dist < keep ? C_RIGHT : C_BAD;
                 ring(ball, toCam, 112, col, .8f, 3.5f);
                 if (t.from != AIR && !t.touches && level < 4) { ring(t.meetAt, norm(s.cam.pos - t.meetAt), 150, C_GOOD, .8f, 3); ring(t.meetAt, norm(s.cam.pos - t.meetAt), 30, 0xFFFFFF, .8f, 2, 1, false); }
-                if (live) ring(ball, toCam, 130, C_GOOD, 1, 6, t.drill != CARRY ? std::min(1.f, t.holdT / (t.drill == SCORE ? scoreP(level).hold : catchP(level).hold)) : std::min(1.f, t.liveT / carryP(level).duration), false);
+                if (live) ring(ball, toCam, 130, C_GOOD, 1, 6, t.drill != CARRY ? std::min(1.f, t.holdT / (t.drill == SCORE ? scoreP(level, t.ez()).hold : catchP(level, t.ez()).hold)) : std::min(1.f, t.liveT / carryP(level, t.ez()).duration), false);
                 line3(s.in.pos, ball, rgba(col, .3f), 2);
                 line3(ball, ball + toGoal(ball) * 420, rgba(t.onLine ? C_GOOD : C_RIGHT, .6f), 3); // which way the goal is
             }
         } else {
-            const float R = gateP(level).radius;
+            const float R = gateP(level, t.ez()).radius;
             ring(t.next.pos, t.next.n, R, C_NONE, .35f, 2, 1, false);
             line3(t.gate.pos, t.next.pos, rgba(0xFFFFFF, .12f), 2);
             ring(t.gate.pos, t.gate.n, R, sideColor(req), 1, 5);
@@ -230,8 +232,8 @@ private:
         }
         const float left = std::max(0.f, 1 - t.clock() / t.timeLimit());
         const bool hover = t.countsUp();
-        if (t.drill == CARRY && t.phase == Trainer::LIVE) text(cx + w / 2 - 22 * S, y + 16 * S, 24, t.touches >= carryP(level).touches ? C_GOOD : C_TEXT, fmt("%.0f/%.0f", t.touches, carryP(level).touches), 1, 1);
-        if (t.drill == AIM && t.holdT >= aimP(level).hold) text(cx, H * .30f, 44, sideColor(req), "KEEP ROLLING", 1, .5f);
+        if (t.drill == CARRY && t.phase == Trainer::LIVE) text(cx + w / 2 - 22 * S, y + 16 * S, 24, t.touches >= carryP(level, t.ez()).touches ? C_GOOD : C_TEXT, fmt("%.0f/%.0f", t.touches, carryP(level, t.ez()).touches), 1, 1);
+        if (t.drill == AIM && t.holdT >= aimP(level, t.ez()).hold) text(cx, H * .30f, 44, sideColor(req), "KEEP ROLLING", 1, .5f);
         bar(cx - w / 2 + 22 * S, y + h - 16 * S, w - 44 * S, 6 * S, hover ? 1 - left : left, hover ? C_GOOD : left < .3f ? C_BAD : C_TEXT);
 
         if (t.drill == SCORE && t.phase == Trainer::LIVE && t.controlled && (!t.shot || t.doubleOn())) text(cx, y + h + 50 * S, 34, C_GOOD, t.doubleOn() ? "DOUBLE TAP" : "NOW SCORE", 1, .5f);
@@ -387,6 +389,11 @@ inline void settingsPage(const Snapshot& s, Opts& o, ImFont* big, const std::fun
     if (Button(s.running ? "Stop training" : "Start training", {216, 38})) run("acl_toggle");
     PopStyleColor(4);
     if (s.running) { SameLine(); if (Button("Skip task", {104, 38})) run("acl_skip"); }
+
+    section("Your rank");
+    choice("rank", RANK_UI, 4, o.rank, "acl_rank", nullptr, RANK_ORDER);
+    static const char* about[] = {"Pick your rank so the training starts in the right place.", "Easier first levels. Flying straight comes before air roll.", "Slightly easier first levels.", "Standard difficulty.", "Drills you have not tried start at level 3."};
+    TextColored(col(o.rank ? C_DIM : C_RIGHT), "%s", about[std::clamp(o.rank, 0, 4)]);
 
     section("Training");
     toggle("Coach picks my weakest skills", o.coach, "acl_coach");

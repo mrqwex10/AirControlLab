@@ -21,7 +21,8 @@ BakkesMod does not run with anti-cheat on. To play online, close the game and la
 
 1. Open freeplay.
 2. Press F2, open the Plugins tab, pick Air Control Lab and start. `acl_toggle` in the F6 console does the same.
-3. Follow the one-line instruction at the top of the screen. The coach picks the drills, or turn it off and pick one yourself.
+3. Pick your rank on the same page. Diamond and Champion get easier first levels, and SSL starts new drills at level 3. From level 4 on the drills are the same for everyone.
+4. Follow the one-line instruction at the top of the screen. The coach picks the drills, or turn it off and pick one yourself.
 
 This is an early version. Bug reports and "this drill feels wrong" are both welcome under [Issues](https://github.com/mrqwex10/AirControlLab/issues).
 

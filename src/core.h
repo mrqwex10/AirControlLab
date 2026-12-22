@@ -92,36 +92,40 @@ struct AimP { float tol, hold, limit, minAng, maxAng; };
 struct HoverP { float radius, duration; };
 struct GateP { float radius, limit, turn, dist; };
 inline float lt(float level) { return (level - 1.f) / 9.f; }
-inline AimP aimP(float l) { float t = lt(l); return {lerp(17, 6, t) * DEG, lerp(.30f, .60f, t), lerp(7, 3, t), lerp(35, 60, t) * DEG, lerp(70, 160, t) * DEG}; }
-inline HoverP hoverP(float l) { float t = lt(l); return {lerp(550, 200, t), lerp(5, 14, t)}; }
-inline GateP gateP(float l) { float t = lt(l); return {lerp(420, 170, t), lerp(10, 6.5f, t), lerp(15, 60, t) * DEG, lerp(1900, 1700, t)}; }
+inline AimP aimP(float l, float e = 0) { float t = lt(l); return {(lerp(17, 6, t) + 6 * e) * DEG, lerp(.30f, .60f, t) * (1 - .2f * e), lerp(7, 3, t) + 2 * e, lerp(35, 60, t) * DEG, lerp(70, 160, t) * DEG}; }
+inline HoverP hoverP(float l, float e = 0) { float t = lt(l); return {lerp(550, 200, t) + 170 * e, lerp(5, 14, t) - 1.2f * e}; }
+inline GateP gateP(float l, float e = 0) { float t = lt(l); return {lerp(420, 170, t) + 130 * e, lerp(10, 6.5f, t) + 3 * e, lerp(15, 60, t) * DEG, lerp(1900, 1700, t)}; }
 
 struct TouchP { float radius, limit, spread, drift; };
 struct CatchP { float keep, hold, turn, T; }; // turn: how far off the goal line the pass travels
 struct CarryP { float keep, duration; int touches; };
 struct ResetP { float limit, drift; bool loose; };
 constexpr float TOUCH_DIST = 900.f; // from the ball to its target ring
-inline TouchP touchP(float l) { float t = lt(l); return {lerp(560, 290, t), lerp(6, 4.5f, t), lerp(6, 30, t) * DEG, l < 5 ? 0 : lerp(0, 200, (l - 4) / 6)}; }
-inline CatchP catchP(float l) { float t = lt(l); return {lerp(500, 360, t), lerp(.7f, 1.4f, t), lerp(18, 45, t) * DEG, lerp(2.f, 1.7f, t)}; }
-inline CarryP carryP(float l) { float t = lt(l); return {lerp(450, 320, t), lerp(2.2f, 5, t), int(lerp(2, 5.01f, t))}; }
-inline ResetP resetP(float l) { float t = lt(l); return {lerp(8, 4, t), l < 7 ? 0 : lerp(60, 300, (l - 7) / 3), l >= 4}; }
+inline TouchP touchP(float l, float e = 0) { float t = lt(l); return {lerp(560, 290, t) + 160 * e, lerp(6, 4.5f, t) + 2 * e, lerp(6, 30, t) * DEG, l < 5 ? 0 : lerp(0, 200, (l - 4) / 6)}; }
+inline CatchP catchP(float l, float e = 0) { float t = lt(l); return {lerp(500, 360, t) + 100 * e, lerp(.7f, 1.4f, t) - .25f * e, lerp(18, 45, t) * DEG, lerp(2.f, 1.7f, t)}; }
+inline CarryP carryP(float l, float e = 0) { float t = lt(l); return {lerp(450, 320, t) + 100 * e, lerp(2.2f, 5, t) - .6f * e, int(lerp(2, 5.01f, t))}; }
+inline ResetP resetP(float l, float e = 0) { float t = lt(l); return {lerp(8, 4, t) + 3 * e, l < 7 ? 0 : lerp(60, 300, (l - 7) / 3), l >= 4}; }
 
 // Burst: hover, but roll only in short bursts with a rest between them. The rests shrink until it is Hover.
 struct BurstP { float roll, rest; };
-inline BurstP burstP(float l) { float t = lt(l); return {lerp(.7f, 2.6f, t), lerp(1.5f, .5f, t)}; }
-inline HoverP burstHold(float l) { float t = lt(l); return {lerp(650, 260, t), lerp(6.6f, 13, t)}; }
+inline BurstP burstP(float l, float = 0) { float t = lt(l); return {lerp(.7f, 2.6f, t), lerp(1.5f, .5f, t)}; }
+inline HoverP burstHold(float l, float e = 0) { float t = lt(l); return {lerp(650, 260, t) + 170 * e, lerp(6.6f, 13, t)}; }
 // Score: control a pass, then finish it in the real goal.
 constexpr float GOAL_Y = 5120.f, GOAL_X = 893.f, GOAL_Z = 643.f;
 constexpr float GOAL_LINE = GOAL_Y - BALL_R - 38.f; // judged just before the wall and the goal line, so the game never counts the goal
 struct ScoreP { float keep, hold, turn, T, dist, finish; };
-inline ScoreP scoreP(float l) { float t = lt(l); return {lerp(520, 400, t), lerp(.4f, .8f, t), lerp(14, 37, t) * DEG, lerp(2.f, 1.7f, t), lerp(2050, 2350, t), lerp(6.5f, 4, t)}; }
+inline ScoreP scoreP(float l, float e = 0) { float t = lt(l); return {lerp(520, 400, t) + 100 * e, lerp(.4f, .8f, t) - .1f * e, lerp(14, 37, t) * DEG, lerp(2.f, 1.7f, t), lerp(2050, 2350, t), lerp(6.5f, 4, t) + 2 * e}; }
 // Catch, Carry and Score: keeping the ball close only counts while it travels towards the goal.
 inline float goalTol(float l) { return lerp(60, 35, lt(l)) * DEG; }
 inline V3 toGoal(V3 ball) { return norm(V3{-ball.x, GOAL_Y - ball.y, 0}); }
 inline bool goalward(V3 ball, V3 vel, float l) { const V3 v{vel.x, vel.y, 0}; return len(v) > 150.f && angleBetween(v, toGoal(ball)) < goalTol(l); }
 // Recover: start falling and pointing the wrong way, get back to the ball.
 struct RecoverP { float limit, angle, fall, height; };
-inline RecoverP recoverP(float l) { float t = lt(l); return {lerp(6, 4.2f, t), lerp(45, 140, t) * DEG, lerp(0, 150, t), lerp(1400, 1250, t)}; }
+inline RecoverP recoverP(float l, float e = 0) { float t = lt(l); return {lerp(6, 4.2f, t) + 2 * e, lerp(45, 140, t) * DEG, lerp(0, 150, t), lerp(1400, 1250, t)}; }
+
+// Rank: Diamond and Champion get easier first levels, SSL skips ahead. The help is gone by level 4, so levels mean the same for everyone from there.
+enum Rank { NOT_SET, DIAMOND, CHAMP, GC, SSL, RANKS };
+inline float rankEase(int rank) { return rank == DIAMOND ? .6f : rank == CHAMP ? .3f : 0.f; }
 
 struct Gate { V3 pos, n; };
 
@@ -146,6 +150,7 @@ public:
     Skill skill[DRILLS][ROLLS];
     bool coach = true;
     int focus = 0; // what the coach picks: 0 both in turn, 1 car drills, 2 ball drills
+    int rank = NOT_SET;
     int drill = AIM, rollMode = LEFT;
     int from = AIR, fromWant = AIR; // where this attempt starts, and the choice when the coach is off
     bool airborne = false;          // takeoffs: jumped
@@ -179,6 +184,8 @@ public:
 
     explicit Trainer(unsigned seed = std::random_device{}()) : rng_(seed) {}
 
+    // Changes only drills that were never tried; real progress stays.
+    void setRank(int r) { rank = r; for (auto& d : skill) for (auto& s : d) if (!s.trials) s.level = r == SSL ? 3.f : 1.f; }
     void reseed(unsigned s) { rng_.seed(s); }
     void start() {
         sessionTrials = sessionWins = blockCount_ = 0;
@@ -194,6 +201,12 @@ public:
 
     // What the coach may pick. Anything can be chosen by hand.
     bool unlocked(int d, int r) const {
+        if (rank == DIAMOND) { // basics before air roll; whatever this allows still has to pass the usual steps
+            if (d == HOVER && r == NOROLL) return true;
+            if (!isBall(d) && (r == LEFT || r == RIGHT) && skill[AIM][NOROLL].level < 2.f) return false;
+            if (!isBall(d) && r == SWITCH && (skill[AIM][LEFT].level < 3.f || skill[AIM][RIGHT].level < 3.f)) return false;
+            if (d == RESET && skill[CARRY][ANY].level < 2.5f) return false; // flip resets come last
+        }
         if (isTakeoff(d, r)) return r == RIGHT ? skill[d][LEFT].level >= 2.f : skill[CATCH][d == CATCH ? ANY : LEFT].level >= 2.5f;
         if (!valid(d, r)) return false;
         if (d == CARRY) return skill[CATCH][ANY].level >= 2.5f;
@@ -207,8 +220,9 @@ public:
     bool grounded() const { return from != AIR && !airborne; } // still driving
     bool hasGuide() const { return !grounded() && drill != RESET && (drill != TOUCH || !touches) && !(drill == SCORE && controlled); } // the finish is the player's own choice
     bool countsUp() const { return isHold(drill) || drill == CARRY; }
-    HoverP holdP() const { const float l = skill[drill][rollMode].level; return drill == BURST ? burstHold(l) : hoverP(l); }
+    HoverP holdP() const { const float l = skill[drill][rollMode].level; return drill == BURST ? burstHold(l, ez()) : hoverP(l, ez()); }
     float passT() const { return passT_; } // when the ball reaches the meeting point
+    float ez() const { return rankEase(rank) * std::clamp((4.f - cur().level) / 3.f, 0.f, 1.f); }
     int slot() const { return from == GROUND ? LEFT : from == WALL ? RIGHT : rollMode; }
     Skill& cur() { return skill[drill][slot()]; }
     const Skill& cur() const { return skill[drill][slot()]; }
@@ -216,7 +230,7 @@ public:
     // -1 left, +1 right, 0 none
     int required() const {
         if (drill == BURST) { // rest first, then roll
-            const BurstP p = burstP(skill[drill][rollMode].level);
+            const BurstP p = burstP(skill[drill][rollMode].level, ez());
             const float c = liveT / (p.roll + p.rest);
             if ((c - std::floor(c)) * (p.roll + p.rest) < p.rest) return 0;
             return rollMode == SWITCH ? (int(c) % 2 ? 1 : -1) : rollMode == RIGHT ? 1 : -1;
@@ -230,15 +244,15 @@ public:
     float timeLimit() const {
         const float l = cur().level;
         switch (drill) {
-        case AIM: return aimP(l).limit;
+        case AIM: return aimP(l, ez()).limit;
         case HOVER: case BURST: return holdP().duration;
-        case GATES: return gateP(l).limit;
-        case TOUCH: return touchP(l).limit;
+        case GATES: return gateP(l, ez()).limit;
+        case TOUCH: return touchP(l, ez()).limit;
         case CATCH: return passT_ + 1.5f;
-        case CARRY: return carryP(l).duration;
-        case SCORE: return controlled ? scoreP(l).finish + extra_ + (board ? 2.f : 0.f) : passT_ + 1.5f;
-        case RECOVER: return recoverP(l).limit;
-        default: return resetP(l).limit;
+        case CARRY: return carryP(l, ez()).duration;
+        case SCORE: return controlled ? scoreP(l, ez()).finish + extra_ + (board ? 2.f : 0.f) : passT_ + 1.5f;
+        case RECOVER: return recoverP(l, ez()).limit;
+        default: return resetP(l, ez()).limit;
         }
     }
 
@@ -438,7 +452,7 @@ private:
     void setupBall() {
         const float l = cur().level, t = lt(l);
         if (drill == TOUCH) {
-            const TouchP p = touchP(l);
+            const TouchP p = touchP(l, ez());
             spawn_ = {0, -1400, 800}; spawnPitch_ = 25 * DEG; launch_ = {0, 500, 250};
             ball_ = {rnd(-1, 1) * lerp(80, 500, t), rnd(-150, 150), rnd(900, lerp(1000, 1200, t))};
             drift_ = V3{rnd(0, 1) < .5f ? -1.f : 1.f, 0, 0} * p.drift;
@@ -446,12 +460,12 @@ private:
             gate = {ball_, basisFrom(rnd(5, 15) * DEG, yaw, 0).f};
             next = {touchRing(), gate.n};
         } else if (drill == CATCH) { // a pass floated up from the side; it peaks just before the meeting point
-            const CatchP p = catchP(l);
+            const CatchP p = catchP(l, ez());
             passT_ = p.T;
             if (from != AIR) return setupTakeoff(p.turn);
             setupPass({rnd(-1600, 1600), rnd(-1400, 600), rnd(900, 1150)}, 250, rnd(680, 820), p.turn, p.T);
         } else if (drill == SCORE) { // the same kind of pass, somewhere in front of goal
-            const ScoreP p = scoreP(l);
+            const ScoreP p = scoreP(l, ez());
             passT_ = p.T;
             if (from != AIR) {
                 setupTakeoff(p.turn);
@@ -470,7 +484,7 @@ private:
             extra_ = std::max(0.f, (len(V3{meet.x, GOAL_Y - meet.y, 0}) - p.dist) / 800.f); // further out: more time
             setupPass(meet, 250, speed, p.turn, p.T);
         } else if (drill == RECOVER) {
-            const RecoverP p = recoverP(l);
+            const RecoverP p = recoverP(l, ez());
             spawn_ = {0, -1300, p.height}; ball_ = {rnd(-1, 1) * lerp(200, 700, t), rnd(0, 300), rnd(900, 1200)};
             launch_ = {rnd(-1, 1) * lerp(100, 400, t), rnd(-1, 1) * lerp(50, 300, t), -p.fall};
             for (int i = 0; i < 300; i++) {
@@ -482,7 +496,7 @@ private:
             launch_ = ballLaunch_ = {0, 600, 550};
             ball_ = spawn_ + V3{rnd(-1, 1) * lerp(0, 60, t), 165, 130};
         } else {
-            const ResetP p = resetP(l);
+            const ResetP p = resetP(l, ez());
             spawn_ = {0, -900, 700}; spawnPitch_ = 35 * DEG; launch_ = {0, 400, 450};
             ball_ = {rnd(-1, 1) * lerp(50, 350, t), 100, rnd(1100, 1250)};
             drift_ = V3{rnd(0, 1) < .5f ? -1.f : 1.f, 0, 0} * p.drift;
@@ -490,7 +504,7 @@ private:
     }
 
     void newAim() {
-        AimP p = aimP(cur().level);
+        AimP p = aimP(cur().level, ez());
         for (int i = 0; i < 500; i++) {
             float yaw = rnd(-PI, PI), pitch = std::asin(rnd(-.70f, .77f));
             aimDir = basisFrom(pitch, yaw, 0).f;
@@ -502,7 +516,7 @@ private:
     }
 
     Gate makeGate(V3 at, V3 dir) {
-        GateP p = gateP(cur().level);
+        GateP p = gateP(cur().level, ez());
         float base = std::atan2(dir.y, dir.x), spread = p.turn;
         V3 pos;
         for (int i = 0; i < 400; i++) {
@@ -614,12 +628,12 @@ private:
         if (required() != 0 && rollOk && errDeg > 12 && dot(aimDir, in.b.u) > 0 && side * prevSide_ < 0 && beatGap_ > .25f) { events |= EV_BEAT; beatGap_ = 0; }
         prevSide_ = side;
         if (drill == BURST && required() == 0) { // one tick before each burst
-            const BurstP p = burstP(cur().level);
+            const BurstP p = burstP(cur().level, ez());
             const float t = p.rest - std::fmod(liveT, p.roll + p.rest);
             if (t <= .3f && t + dt > .3f && liveT + .3f < holdP().duration) events |= EV_SWITCH_SOON;
         }
         if (rollMode == SWITCH && drill == HOVER) {
-            float t = 3.f - std::fmod(liveT, 3.f), end = hoverP(cur().level).duration - liveT;
+            float t = 3.f - std::fmod(liveT, 3.f), end = hoverP(cur().level, ez()).duration - liveT;
             for (float w : {.6f, .3f}) if (t <= w && t + dt > w && end > t) events |= EV_SWITCH_SOON;
         }
     }
@@ -641,11 +655,11 @@ private:
         last = Trial{drill, rollMode, from, s.level, ok, liveT, stickTotal_ > .1f ? stickGood_ / stickTotal_ : -1.f, rollShare(),
                      drill == AIM && startAng_ > 0 ? path_ / startAng_ : -1.f, metric_, note};
         lastAge = 0;
-        if (drill == AIM) { fxPos = carPos_ + aimDir * AIM_DIST; fxN = aimDir; fxR = AIM_DIST * std::tan(aimP(s.level).tol); }
+        if (drill == AIM) { fxPos = carPos_ + aimDir * AIM_DIST; fxN = aimDir; fxR = AIM_DIST * std::tan(aimP(s.level, ez()).tol); }
         if (isHold(drill)) { fxPos = center; fxN = {0, 0, 1}; fxR = holdP().radius; }
-        if (drill == GATES) { fxPos = gate.pos; fxN = gate.n; fxR = gateP(s.level).radius; }
+        if (drill == GATES) { fxPos = gate.pos; fxN = gate.n; fxR = gateP(s.level, ez()).radius; }
         if (isBall(drill)) { fxPos = ballAt; fxN = {0, 1, 0}; fxR = 110; }
-        if (drill == TOUCH) { fxPos = next.pos; fxN = next.n; fxR = touchP(s.level).radius; }
+        if (drill == TOUCH) { fxPos = next.pos; fxN = next.n; fxR = touchP(s.level, ez()).radius; }
         events |= ok ? EV_SUCCESS : EV_FAIL;
         lostCombo = ok ? 0 : combo;
         combo = ok ? combo + 1 : 0;
@@ -666,7 +680,7 @@ private:
     }
 
     bool tickAim(float dt) {
-        AimP p = aimP(cur().level);
+        AimP p = aimP(cur().level, ez());
         bool on = errDeg * DEG < p.tol && rollOk;
         if (on && holdT <= 0) events |= EV_LOCK;
         float h0 = holdT;
@@ -708,7 +722,7 @@ private:
         }
         if (in.grounded && !controlled && (from == AIR || touches)) return finish(false, "HIT THE FLOOR", true);
         if (drill == TOUCH) {
-            const TouchP p = touchP(l);
+            const TouchP p = touchP(l, ez());
             if (!touches) {
                 if (liveT >= p.limit) return finish(false, "NO TOUCH", true);
                 hang();
@@ -728,7 +742,7 @@ private:
             return false;
         }
         if (drill == RESET) {
-            const ResetP p = resetP(l);
+            const ResetP p = resetP(l, ez());
             const float a = dist < 450 ? std::max(0.f, dot(in.b.u * -1.f, norm(in.ball - in.pos))) : 0.f;
             align = a; metric_ = std::max(metric_, a);
             if (in.wheels >= 3 && dist < 230.f) return finish(true, "FLIP RESET", true);
@@ -738,7 +752,7 @@ private:
             return false;
         }
         if (drill == RECOVER) {
-            const float limit = recoverP(l).limit;
+            const float limit = recoverP(l, ez()).limit;
             metric_ = std::max(0.f, 1 - liveT / limit);
             if (touches) return finish(true, "RECOVERED", true);
             if (liveT >= limit) return finish(false, "TOO SLOW", true);
@@ -749,7 +763,7 @@ private:
         onLine = !touches || goalward(in.ball, in.ballVel, l);
         const bool falling = in.ball.z < 105.f && (drill == CARRY || touches || liveT > .5f);
         if (drill == CATCH) {
-            const CatchP p = catchP(l);
+            const CatchP p = catchP(l, ez());
             metric_ = holdT / p.hold;
             if (!touches) {
                 if (falling || liveT >= p.T + 1.5f) return finish(false, "NO TOUCH", true);
@@ -765,7 +779,7 @@ private:
             if (sinceTouch_ > p.hold + 2.f) return finish(false, "NOT TOWARD GOAL", true);
             return outT > .6f ? finish(false, "BOUNCED AWAY", true) : false;
         }
-        const CarryP p = carryP(l);
+        const CarryP p = carryP(l, ez());
         metric_ = std::min(1.f, liveT / p.duration);
         outT = dist > p.keep ? outT + dt : 0.f;
         if (outT > 0 && int(outT / .2f) != int((outT - dt) / .2f)) events |= EV_DANGER;
@@ -777,7 +791,7 @@ private:
     }
 
     bool tickScore(const Input& in, V3 before, float dist, float dt, bool wall) {
-        const ScoreP p = scoreP(cur().level);
+        const ScoreP p = scoreP(cur().level, ez());
         const bool low = in.ball.z < 105.f;
         shot = controlled && touches > controlTouches; // a new touch, not the end of the one that brought it under control
         if (in.ball.y >= GOAL_LINE) {
@@ -823,7 +837,7 @@ private:
     }
 
     bool tickGates(const Input& in) {
-        GateP p = gateP(cur().level);
+        GateP p = gateP(cur().level, ez());
         float a = dot(prevPos_ - gate.pos, gate.n), b = dot(in.pos - gate.pos, gate.n);
         if ((a < 0) != (b < 0) && std::fabs(a - b) > 1e-4f) {
             V3 hit = prevPos_ + (in.pos - prevPos_) * (a / (a - b));

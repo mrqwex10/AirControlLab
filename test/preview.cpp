@@ -61,7 +61,7 @@ int main() {
         float dist = isHold(sc.d) ? 900.f : 290.f; s.cam.f = norm(look * dist + V3{0, 0, -110}); s.cam.pos = in.pos - look * dist + V3{0, 0, 110};
         s.cam.r = norm(cross({0, 0, 1}, s.cam.f)); s.cam.u = cross(s.cam.f, s.cam.r); s.running = true;
         shot(sc.name, [&] { arena(s); Opts o; Hud(ImGui::GetBackgroundDrawList(), s, fs, fb, 1, {float(PW), float(PH)}).draw(o); });
-        if (!strcmp(sc.name, "miss")) for (int i = 0; i < 2; i++) shot("menu", [&] { Opts o; o.coach = false; o.drill = SCORE; o.start = GROUND; ImGui::SetNextWindowPos({60, 40}); ImGui::SetNextWindowSize({640, 1000});
+        if (!strcmp(sc.name, "miss")) for (int i = 0; i < 2; i++) shot("menu", [&] { Opts o; o.coach = false; o.drill = SCORE; o.start = GROUND; o.rank = DIAMOND; ImGui::SetNextWindowPos({60, 40}); ImGui::SetNextWindowSize({640, 1000});
             ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(.08f, .10f, .13f, 1)); ImGui::Begin("BakkesMod settings"); settingsPage(s, o, fb, [](auto, auto) {}, [](auto) {}); ImGui::End(); ImGui::PopStyleColor(); });
     }
     auto snd = makeSounds(); std::vector<short> pcm; auto put = [&](int i, float pitch, float gap) { size_t n = size_t(gap * SR); for (size_t k = 0; k < n; k++) for (int ch : {0, 1}) { size_t j = size_t(k * pitch) * 2 + ch; pcm.push_back(short((j < snd[i].size() ? snd[i][j] : 0) * 26000)); } };
