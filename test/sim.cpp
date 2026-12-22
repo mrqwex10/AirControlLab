@@ -32,6 +32,25 @@ inline void walls(V3& p, V3& v) { // end wall above and beside the goal, side wa
     if (std::fabs(p.x) > 4096 - BALL_R && p.x * v.x > 0) v.x *= -.6f;
     if (p.z > 2044 - BALL_R && v.z > 0) v.z *= -.6f;
 }
+// Driving and jumping, for takeoffs: on a flat floor or side wall. A rough model: speeds, jump and double jump match the game's published numbers.
+struct Driver {
+    bool on = false, jumped = false, doubled = false; float jt = 0;
+    void place(Car& c) { on = c.pos.z < 20 || std::fabs(c.pos.x) > WALL_X - 25; jumped = doubled = false; jt = 0; }
+    void step(Car& c, float steer, bool boost, bool jump, float p, float y, float r, float dt) {
+        if (on) {
+            const V3 n = c.b.u; const float v = dot(c.vel, c.b.f), k = v < 500 ? .0055f : v < 1500 ? .0024f : .0012f, a = steer * k * v * dt;
+            c.b.f = norm(c.b.f + c.b.r * a); c.b.r = cross(n, c.b.f);
+            float acc = (v < 1400 ? 1600 * (1 - v / 1450) : 0) + (boost ? 991.f : 0.f) - GRAVITY * c.b.f.z;
+            c.vel = c.b.f * std::min(2300.f, v + acc * dt); c.w = {}; c.pos = c.pos + c.vel * dt;
+            if (jump) { on = false; jumped = true; jt = 0; c.vel = c.vel + n * 292; }
+            return;
+        }
+        jt += dt;
+        if (jumped && jump && jt < .2f) c.vel = c.vel + c.b.u * (1458 * dt);
+        if (jumped && !doubled && jump && jt > .27f && jt < 1.25f) { doubled = true; c.vel = c.vel + c.b.u * 292; }
+        c.step(p, y, r, boost, dt);
+    }
+};
 // Ball with the community-measured hit model: a plain collision plus Psyonix's extra push away from the car.
 struct Ball {
     V3 pos, vel; int cool = 0;
@@ -75,6 +94,27 @@ Res run(int d, int r, float level, Pilot who, int trials, unsigned seed) {
         tot += 1 / 120.f; if (ro != 0) on += 1 / 120.f;
         bool boost = tr.phase == Trainer::LIVE && dot(want, c.b.f) > 529.f;
         c.step(p, y, ro, boost, 1 / 120.f); if (isBall(d)) ball.step(c, 1 / 120.f);
+    }
+    return res;
+}
+// Takeoff pilot: drive under the ball, jump when the climb would take `lead` seconds more than the ball needs, then follow the guide.
+Res takeoff(int d, int from, float level, float lead, int trials, unsigned seed, int* control = nullptr) {
+    Trainer tr(seed); tr.coach = false; tr.skill[d][from == GROUND ? LEFT : RIGHT].level = level; tr.fromWant = from; tr.select(d, ANY);
+    Car c; Ball ball; Driver dr; Res res; float p = 0, y = 0; bool ctl = false;
+    for (int i = 0; i < 120 * 60 * 60 && res.n < trials; i++) {
+        const bool surf = dr.on; Input in{c.pos, c.vel, c.b, p, y, 0, surf && c.pos.z < 20, 1 / 120.f, ball.pos, ball.vel}; in.wheels = surf ? 4 : 0; in.active = true; Output o;
+        if (tr.tick(in, o)) { res.n++; res.win += tr.last.success; if (!tr.last.success) res.notes[tr.last.note]++; res.t += tr.last.time; tr.cur().level = level; if (control) *control += ctl || (d == CATCH && tr.last.success); }
+        ctl = tr.controlled;
+        apply(o, c, ball); if (o.teleport) dr.place(c);
+        if (tr.phase != Trainer::LIVE) continue;
+        const V3 to = tr.meetAt - V3{0, 0, from == WALL ? -96.f : 150.f} - c.pos; const float left = std::max(.05f, tr.passT() - tr.liveT);
+        const V3 flat = to - c.b.u * dot(to, c.b.u);
+        const float steer = std::clamp(4 * dot(norm(flat), c.b.r), -1.f, 1.f), climb = std::max(0.f, dot(to, c.b.u));
+        const bool wall = from == WALL; // off the wall: one short tap, late
+        const bool jump = wall ? (dr.on ? left < lead + climb / 980 : dr.jt < .19f) : dr.on ? left < lead + std::sqrt(2 * climb / 900) : dr.jt < .2f || (dr.jt > .27f && dr.jt < .3f);
+        const bool push = dr.on ? len(flat) / left > dot(c.vel, c.b.f) : dot(tr.wantedAccel(in), c.b.f) > 529.f;
+        p = tr.hasGuide() ? tr.guidePitch : 0; y = tr.hasGuide() ? tr.guideYaw : 0;
+        dr.step(c, steer, push, jump, p, y, 0, 1 / 120.f); ball.step(c, 1 / 120.f);
     }
     return res;
 }
@@ -186,6 +226,32 @@ int main() {
         check(is(play(RECOVER, 3, [&](Trainer&, Input& in, float x) { if (x > 1) hit(in, {0, 900, 100}); }), true, "RECOVERED"), "recover: touching the ball passes"); check(is(play(RECOVER, 3, [](Trainer&, Input& in, float x) { in.grounded = x > 1; }), false, "HIT THE FLOOR"), "recover: landing fails");
         auto reset = [&](int wheels) { return play(RESET, 5, [=](Trainer&, Input& in, float x) { if (x > 1) { in.b = basisFrom(0, PI / 2, PI); in.pos = in.ball - V3{0, 0, 115}; in.wheels = wheels; if (!wheels) in.ballVel.z += 80; } }); };
         r = reset(4); check(is(r, true, "FLIP RESET") && r.first.metric > .95f, "reset: four wheels on the ball passes"); check(is(reset(0), false, "NO RESET"), "reset: touching without the wheels fails");
+    }
+
+    { // Takeoffs
+        struct T { int d, from; float l; float lead; Res r; int c = 0; }; std::vector<T> js;
+        for (int d : {CATCH, SCORE}) for (int f : {GROUND, WALL}) for (float l : {1.f, 4.f, 7.f, 10.f}) js.push_back({d, f, l, f == WALL ? .53f : .4f, {}, 0});
+        for (int f : {GROUND, WALL}) js.push_back({CATCH, f, 3, -.35f, {}, 0}); // jumps far too late
+        std::vector<std::thread> crew; std::atomic<int> k{0};
+        for (unsigned i = 0, n = std::max(3u, std::thread::hardware_concurrency()) - 2; i < n; i++) crew.emplace_back([&] { for (int j; (j = k++) < int(js.size());) js[j].r = takeoff(js[j].d, js[j].from, js[j].l, js[j].lead, 200, 7, &js[j].c); });
+        for (auto& th : crew) th.join();
+        bool fair = true, timed = true;
+        for (auto& j : js) { const int c = 100 * j.c / std::max(1, j.r.n); printf("%-6s %-6s level %2.0f%s: control %3d%%, passed %3d%% ", drillName(j.d), startName(j.from), j.l, j.lead < 0 ? " late jump" : "", c, 100 * j.r.win / std::max(1, j.r.n)); for (auto& n : j.r.notes) printf(" [%s x%d]", n.first.c_str(), n.second); puts("");
+            if (j.lead < 0) timed &= c < 30; else if (j.l < 5) fair &= c >= 80; else fair &= c >= 10; }
+        check(fair, "takeoffs: good timing reaches and controls the ball from the ground and the wall"); check(timed, "takeoffs: jumping too late does not");
+        for (int f : {GROUND, WALL}) {
+            Trainer v(4); v.coach = false; v.fromWant = f; v.select(SCORE, ANY); bool in = true, up = true; int n = 0;
+            for (int i = 0; i < 3000; i++) { v.cur().level = float(1 + i % 10); v.skipTask(); Input q; Output o; v.tick(q, o); const Basis b = basisFrom(o.pitch, o.yaw, o.roll);
+                in &= std::fabs(o.pos.x) < 4080 && std::fabs(o.pos.y) < 4900 && std::fabs(o.ball.x) < 4096 - BALL_R && std::fabs(o.ball.y) < 5000 && o.ball.z > 95; n += v.from == f;
+                up &= f == GROUND ? b.u.z > .999f && o.pos.z == RIDE : b.u.x * o.pos.x < -4050 && b.f.z > .1f && b.f.y > .3f; if (len(o.pos - o.ball) < 230) in = false; }
+            check(in && n == 3000, "takeoffs: every start is inside the arena and clear of the ball"); check(up, "takeoffs: the car starts on its wheels, facing play");
+            Trainer hit1(4); hit1.coach = false; hit1.fromWant = f; hit1.select(CATCH, ANY); Input q; Output o; bool done = false; // drive into the ball without jumping
+            for (int i = 0; i < 600 && !done; i++) { q.active = true; q.wheels = 4; if (o.pin) { q.pos = o.pos; q.ball = o.ball; } if (o.setBall) q.ballVel = o.ballVel; if (hit1.phase == Trainer::LIVE && hit1.liveT > .3f) { q.ball = q.pos + V3{0, 120, 0}; q.ballVel = {0, 1500, 0}; } done = hit1.tick(q, o); }
+            check(done && hit1.last.note == "JUMP FOR IT" && hit1.last.from == f && hit1.skill[CATCH][ANY].trials == 0 && hit1.skill[CATCH][f == GROUND ? LEFT : RIGHT].trials == 1, "takeoffs: hitting it off the wheels fails, and only the takeoff level moves");
+        }
+        Trainer m(8); m.coach = false; m.fromWant = MIXED; int seen = 0; for (int i = 0; i < 60; i++) { m.select(CATCH, ANY); seen |= 1 << m.from; } m.select(TOUCH, ANY); check(seen == 7 && m.from == AIR, "takeoffs: mixed uses all three starts, other drills stay in the air");
+        Trainer q(8); q.focus = 2; bool ok = true; for (int i = 0; i < 500; i++) { q.start(); ok &= q.from == AIR; } q.skill[CATCH][ANY].level = 3; q.skill[CATCH][LEFT].level = 3; q.skill[CATCH][RIGHT].level = q.skill[SCORE][LEFT].level = 3; seen = 0;
+        for (int i = 0; i < 2000; i++) { q.start(); ok &= q.unlocked(q.drill, q.slot()) && q.rollMode == ANY; if (hasStarts(q.drill)) seen |= 1 << (q.drill == SCORE ? 3 + q.from : q.from); } check(ok && seen == 63, "takeoffs: the coach opens them step by step");
     }
 
     // Coach: a player who is strong on RIGHT and weak elsewhere should be sent to the weak side.

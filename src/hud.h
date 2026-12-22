@@ -8,7 +8,7 @@
 namespace acl {
 
 struct Cam { V3 pos; V3 f{1, 0, 0}, r{0, 1, 0}, u{0, 0, 1}; float cx = 960, cy = 540, fx = 800, fy = 800, w = 1920, h = 1080; };
-struct Opts { bool coach = true, grid = true, sound = true, beat = true, flip = false; int focus = 0, drill = 0, roll = 0, guide = 0; float scale = 1, volume = .6f; };
+struct Opts { bool coach = true, grid = true, sound = true, beat = true, flip = false; int start = 0; int focus = 0, drill = 0, roll = 0, guide = 0; float scale = 1, volume = .6f; };
 struct Snapshot { Trainer tr{1}; Input in; Cam cam; bool running = false; float trail[24][2] = {}; };
 
 inline ImU32 rgba(unsigned rgb, float a = 1) { return IM_COL32(rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, int(255 * std::clamp(a, 0.f, 1.f))); }
@@ -23,6 +23,7 @@ inline std::string goalText(const Trainer& t) {
     const int r = t.required();
     const std::string side = r < 0 ? "left" : "right";
     const std::string roll = r == 0 ? "No air roll. " : t.rollMode == SWITCH ? "Air roll " + side + " now, then switch when told. " : "Hold air roll " + side + " the whole time. ";
+    if (t.grounded()) return t.from == WALL ? "Drive up the wall, jump off and meet the ball in the air." : "Drive, jump and meet the ball in the air.";
     switch (t.drill) {
     case BURST: return std::string("Stay inside the circle. ") + (t.rollMode == LEFT ? "Roll left" : t.rollMode == RIGHT ? "Roll right" : "Roll") + " only when told, then let go and settle.";
     case SCORE: return t.controlled ? t.doubleOn() ? "Off the backboard: hit it in." : "Now hit it into the goal. A double tap off the backboard counts too." : "Touch it softly toward the goal, stay close, then score.";
@@ -37,6 +38,9 @@ inline std::string goalText(const Trainer& t) {
     }
 }
 
+inline std::string title(const Trainer& t) { return std::string(t.from == GROUND ? "Ground " : t.from == WALL ? "Wall " : "") + DRILL_UI[t.drill]; }
+inline const int TAKEOFF_UI[] = {CATCH, SCORE};
+
 class Hud {
     ImDrawList* d;
     const Snapshot& s;
@@ -49,7 +53,7 @@ public:
         : d(dl), s(sn), t(sn.tr), small_(fs), big_(fb), S(scale * display.y / 1080.f), ox(display.x / sn.cam.w), oy(display.y / sn.cam.h), W(display.x), H(display.y) {}
 
     void draw(const Opts& o) {
-        const float level = t.skill[t.drill][t.rollMode].level;
+        const float level = t.cur().level;
         const int req = t.required();
         world(level, req);
         effects();
@@ -163,6 +167,7 @@ private:
                 const bool live = t.phase == Trainer::LIVE && (t.drill == CARRY || t.touches);
                 const unsigned col = !live ? C_TEXT : dist < keep * .8f && t.onLine ? C_GOOD : dist < keep ? C_RIGHT : C_BAD;
                 ring(ball, toCam, 112, col, .8f, 3.5f);
+                if (t.from != AIR && !t.touches && level < 4) { ring(t.meetAt, norm(s.cam.pos - t.meetAt), 150, C_GOOD, .8f, 3); ring(t.meetAt, norm(s.cam.pos - t.meetAt), 30, 0xFFFFFF, .8f, 2, 1, false); }
                 if (live) ring(ball, toCam, 130, C_GOOD, 1, 6, t.drill != CARRY ? std::min(1.f, t.holdT / (t.drill == SCORE ? scoreP(level).hold : catchP(level).hold)) : std::min(1.f, t.liveT / carryP(level).duration), false);
                 line3(s.in.pos, ball, rgba(col, .3f), 2);
                 line3(ball, ball + toGoal(ball) * 420, rgba(t.onLine ? C_GOOD : C_RIGHT, .6f), 3); // which way the goal is
@@ -205,12 +210,12 @@ private:
     // Top centre: which way to roll, readable from the corner of your eye.
     void header(float level, int req) {
         const unsigned col = sideColor(req);
-        const Skill& sk = t.skill[t.drill][t.rollMode];
+        const Skill& sk = t.cur();
         const bool ball = isBall(t.drill);
         const float cx = W / 2, y = 78 * S, w = 400 * S, h = 74 * S;
         d->AddRectFilled({cx - w / 2, y}, {cx + w / 2, y + h}, rgba(C_INK, .82f), 12 * S);
         d->AddRect({cx - w / 2, y}, {cx + w / 2, y + h}, rgba(col, t.rollOk ? .95f : .35f), 12 * S, 15, (t.rollOk ? 3 : 1.5f) * S);
-        text(cx, y + 8 * S, 38, ball ? C_TEXT : col, ball ? std::string(DRILL_UI[t.drill]) : req < 0 ? "ROLL LEFT" : req > 0 ? "ROLL RIGHT" : t.drill == BURST ? "LET GO" : "NO ROLL", 1, .5f);
+        text(cx, y + 8 * S, 38, ball ? C_TEXT : col, ball ? title(t) : req < 0 ? "ROLL LEFT" : req > 0 ? "ROLL RIGHT" : t.drill == BURST ? "LET GO" : "NO ROLL", 1, .5f);
         if (req) for (int side : {-1, 1}) for (int i = 0; i < 3; i++) { // chevrons run in the roll direction
             float run = std::fmod(t.phaseT * 3.f + (req > 0 ? 3 - i : i), 3.f), a = .25f + .75f * (run / 3);
             float x = cx + side * 152 * S + (i - 1) * 14 * S, m = y + 29 * S, z = 8 * S;
@@ -249,7 +254,7 @@ private:
     void panel(float level, int req) {
         const float x = 32 * S, y = 230 * S, w = 330 * S, h = 214 * S, in = x + 22 * S, iw = w - 44 * S;
         card(x, y, w, h, sideColor(req));
-        text(in, y + 14 * S, 34, C_TEXT, DRILL_UI[t.drill]);
+        text(in, y + 14 * S, t.from == AIR ? 34.f : 28.f, C_TEXT, title(t));
         text(x + w - 22 * S, y + 14 * S, 34, C_TEXT, fmt("%.0f", std::floor(level)), 1, 1);
         text(x + w - 22 * S - textSize(big_, 34 * S, fmt("%.0f", std::floor(level))).x - 8 * S, y + 27 * S, 18, C_DIM, "Level", 1, 1);
         bar(in, y + 58 * S, iw, 6 * S, level >= 10 ? 1 : level - std::floor(level), sideColor(req));
@@ -270,7 +275,7 @@ private:
     }
 
     void grid() {
-        const float x = 32 * S, y = 456 * S, w = 330 * S, h = 282 * S, cw = 60 * S, ch = 26 * S, rh = 31 * S, x0 = x + 78 * S, y0 = y + 38 * S;
+        const float x = 32 * S, y = 456 * S, w = 330 * S, h = 368 * S, cw = 60 * S, ch = 26 * S, rh = 31 * S, x0 = x + 78 * S, y0 = y + 38 * S;
         d->AddRectFilled({x, y}, {x + w, y + h}, rgba(C_INK, .72f), 10 * S);
         for (int r = 0; r < 4; r++) text(x0 + r * cw + cw / 2 - 2 * S, y + 11 * S, 16, C_DIM, r == NOROLL ? "None" : ROLL_UI[r], 1, .5f);
         for (int k = 0; k < 4; k++) {
@@ -284,10 +289,18 @@ private:
             text(bx + bw / 2 - 2 * S, by + 1 * S, 16, C_DIM, DRILL_UI[BALL_UI[i]], 1, .5f);
             cell(d, bx, by + 21 * S, bw - 5 * S, ch, BALL_UI[i], ANY);
         }
+        const float y2 = y1 + 106 * S;
+        for (int c = 0; c < 2; c++) {
+            text(x0 + c * bw + bw / 2 - 2 * S, y2, 16, C_DIM, c ? "Wall" : "Ground", 1, .5f);
+            for (int i = 0; i < 2; i++) {
+                if (!c) text(x + 20 * S, y2 + (25 + i * 31) * S, 17, C_DIM, DRILL_UI[TAKEOFF_UI[i]]);
+                cell(d, x0 + c * bw, y2 + (20 + i * 31) * S, bw - 5 * S, ch, TAKEOFF_UI[i], c ? RIGHT : LEFT);
+            }
+        }
     }
     void cell(ImDrawList*, float x, float y, float w, float h, int k, int r) {
         const float lv = t.skill[k][r].level;
-        const bool open = t.unlocked(k, r), cur = k == t.drill && r == t.rollMode;
+        const bool open = t.unlocked(k, r), cur = k == t.drill && r == t.slot();
         d->AddRectFilled({x, y}, {x + w, y + h}, open ? rgba(C_GOOD, .10f + .55f * lt(lv)) : rgba(0xFFFFFF, .04f), 5 * S);
         if (cur) d->AddRect({x, y}, {x + w, y + h}, rgba(C_TEXT), 5 * S, 15, 2 * S);
         text(x + w / 2, y + h / 2 - 9 * S, 17, open ? C_TEXT : C_DIM, open || t.skill[k][r].trials ? fmt("%.1f", lv) : "-", open ? 1 : .5f, .5f);
@@ -389,6 +402,11 @@ inline void settingsPage(const Snapshot& s, Opts& o, ImFont* big, const std::fun
         if (!isBall(o.drill)) TextColored(col(C_DIM), "Air roll");
         if (!isBall(o.drill)) choice("roll", ROLL_UI, o.drill == BURST ? 3 : 4, o.roll, "acl_roll", rc);
         else TextColored(col(C_DIM), "Roll any way you like in ball drills.");
+        if (hasStarts(o.drill)) {
+            static const char* from[] = {"Air", "Ground", "Wall", "Mixed"};
+            TextColored(col(C_DIM), "Start from");
+            choice("start", from, 4, o.start, "acl_start", nullptr);
+        }
     }
 
     toggle("Start ball drills with a flip", o.flip, "acl_flip");
@@ -443,7 +461,21 @@ inline void settingsPage(const Snapshot& s, Opts& o, ImFont* big, const std::fun
         dl->AddRectFilled({x, y + 24}, {x + cw - 6, y + 24 + ch}, rgba(C_GOOD, .10f + .55f * lt(lv)), 5);
         dl->AddText({x + 8, y + 32}, rgba(C_TEXT), fmt("%.1f", lv).c_str());
     }
-    Dummy({420, 24 + 4 * (ch + 5) + 8 + 62 + 24 + ch + 6});
+    const float ty = by + 62 + 24 + ch + 10;
+    for (int c = 0; c < 2; c++) {
+        const float x = p.x + 70 + c * cw;
+        dl->AddText({x + 8, ty}, rgba(C_DIM), c ? "Wall" : "Ground");
+        for (int i = 0; i < 2; i++) {
+            const int k = TAKEOFF_UI[i];
+            const Skill& sk = s.tr.skill[k][c ? RIGHT : LEFT];
+            const bool open = s.tr.unlocked(k, c ? RIGHT : LEFT) || sk.trials;
+            const float y = ty + 24 + i * (ch + 5);
+            if (!c) dl->AddText({p.x, y + 8}, rgba(C_DIM), DRILL_UI[k]);
+            dl->AddRectFilled({x, y}, {x + cw - 6, y + ch}, open ? rgba(C_GOOD, .10f + .55f * lt(sk.level)) : rgba(0xFFFFFF, .04f), 5);
+            dl->AddText({x + 8, y + 8}, rgba(open ? C_TEXT : C_DIM), open ? fmt("%.1f", sk.level).c_str() : "Locked");
+        }
+    }
+    Dummy({420, ty - p.y + 24 + 2 * (ch + 5) + 6});
     TextColored(col(C_DIM), "Best combo %d", s.tr.bestCombo);
     PopStyleColor(10); PopStyleVar(5);
 }

@@ -45,6 +45,8 @@ In Catch, Carry and Score, staying close only counts while the ball heads for th
 
 Catch, Carry, Score and Recover start without a flip, because in a match it is gone by the time you have settled the ball. Landing or a flip reset gives it back. You can switch the flip on in the settings.
 
+Catch and Score can start in the air, driving on the ground, or driving up a side wall ("Start from" in the settings). From the ground and wall you choose when to jump, with a normal flip timer, and each start has its own level.
+
 The coach unlocks Carry at Catch level 2.5 and Reset at Touch level 2.5, Score at Catch level 2.5, and rolling Hover at Burst level 3. Any drill can be picked by hand in F2 > Plugins.
 
 ## Building it yourself

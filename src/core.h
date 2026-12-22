@@ -44,6 +44,13 @@ enum Roll { LEFT, RIGHT, SWITCH, NOROLL, ANY, ROLLS };
 inline bool isBall(int d) { return d >= TOUCH && d <= RECOVER; }
 inline bool isHold(int d) { return d == HOVER || d == BURST; }
 inline bool valid(int d, int r) { return isBall(d) == (r == ANY) && !(d == BURST && r == NOROLL); }
+// Catch and Score can start in the air, driving on the ground, or driving up a side wall. Each has its own level.
+// Ball drills use only the ANY slot of the level table, so the takeoff levels live in the LEFT and RIGHT slots.
+enum Start { AIR, GROUND, WALL, MIXED };
+inline bool hasStarts(int d) { return d == CATCH || d == SCORE; }
+inline bool isTakeoff(int d, int slot) { return hasStarts(d) && (slot == LEFT || slot == RIGHT); }
+inline const char* startName(int s) { static const char* n[] = {"FREE", "GROUND", "WALL", "MIXED"}; return n[s]; }
+constexpr float WALL_X = 4096.f, RIDE = 17.f; // side wall, and how high the car sits on its wheels
 // In a match the flip is gone about 1.5 s after the jump, so by the time you settle a ball you have none. Touch is quick enough to still have it.
 inline bool startsWithFlip(int d, bool always) { return d != RESET && (always || !isBall(d) || d == TOUCH); }
 inline const char* drillName(int d) { static const char* n[] = {"AIM", "HOVER", "GATES", "TOUCH", "CATCH", "CARRY", "RESET", "SCORE", "RECOVER", "BURST"}; return n[d]; }
@@ -57,6 +64,7 @@ struct Input {
     float dt = 1.f / 120.f;
     V3 ball, ballVel;
     int wheels = 0; // wheels touching anything, the ball included
+    bool active = false; // throttle, boost or jump: also counts as playing
 };
 
 struct Output {
@@ -69,7 +77,7 @@ struct Output {
 };
 
 struct Trial {
-    int drill = 0, roll = 0;
+    int drill = 0, roll = 0, from = AIR;
     float level = 1;
     bool success = false;
     float time = 0, stickAcc = -1, rollPct = 0, pathRatio = -1;
@@ -139,6 +147,9 @@ public:
     bool coach = true;
     int focus = 0; // what the coach picks: 0 both in turn, 1 car drills, 2 ball drills
     int drill = AIM, rollMode = LEFT;
+    int from = AIR, fromWant = AIR; // where this attempt starts, and the choice when the coach is off
+    bool airborne = false;          // takeoffs: jumped
+    V3 meetAt;                      // takeoffs: a good place to meet the ball
 
     // Read by the HUD
     Phase phase = READY;
@@ -183,6 +194,7 @@ public:
 
     // What the coach may pick. Anything can be chosen by hand.
     bool unlocked(int d, int r) const {
+        if (isTakeoff(d, r)) return r == RIGHT ? skill[d][LEFT].level >= 2.f : skill[CATCH][d == CATCH ? ANY : LEFT].level >= 2.5f;
         if (!valid(d, r)) return false;
         if (d == CARRY) return skill[CATCH][ANY].level >= 2.5f;
         if (d == RESET) return skill[TOUCH][ANY].level >= 2.5f;
@@ -192,10 +204,14 @@ public:
         if (d == HOVER && r != NOROLL && skill[HOVER][r].level < 2.f && skill[BURST][r].level < 3.f) return false;
         return d == AIM || isBall(d) || skill[d - 1][r].level >= 3.f;
     }
-    bool hasGuide() const { return drill != RESET && (drill != TOUCH || !touches) && !(drill == SCORE && controlled); } // the finish is the player's own choice
+    bool grounded() const { return from != AIR && !airborne; } // still driving
+    bool hasGuide() const { return !grounded() && drill != RESET && (drill != TOUCH || !touches) && !(drill == SCORE && controlled); } // the finish is the player's own choice
     bool countsUp() const { return isHold(drill) || drill == CARRY; }
     HoverP holdP() const { const float l = skill[drill][rollMode].level; return drill == BURST ? burstHold(l) : hoverP(l); }
-    Skill& cur() { return skill[drill][rollMode]; }
+    float passT() const { return passT_; } // when the ball reaches the meeting point
+    int slot() const { return from == GROUND ? LEFT : from == WALL ? RIGHT : rollMode; }
+    Skill& cur() { return skill[drill][slot()]; }
+    const Skill& cur() const { return skill[drill][slot()]; }
 
     // -1 left, +1 right, 0 none
     int required() const {
@@ -212,15 +228,15 @@ public:
         return flip_ ? 1 : -1;
     }
     float timeLimit() const {
-        const float l = skill[drill][rollMode].level;
+        const float l = cur().level;
         switch (drill) {
         case AIM: return aimP(l).limit;
         case HOVER: case BURST: return holdP().duration;
         case GATES: return gateP(l).limit;
         case TOUCH: return touchP(l).limit;
-        case CATCH: return catchP(l).T + 1.5f;
+        case CATCH: return passT_ + 1.5f;
         case CARRY: return carryP(l).duration;
-        case SCORE: return controlled ? scoreP(l).finish + extra_ + (board ? 2.f : 0.f) : scoreP(l).T + 1.5f;
+        case SCORE: return controlled ? scoreP(l).finish + extra_ + (board ? 2.f : 0.f) : passT_ + 1.5f;
         case RECOVER: return recoverP(l).limit;
         default: return resetP(l).limit;
         }
@@ -251,9 +267,9 @@ public:
         out.ball = isBall(drill) ? ball_ : ballSpot();
 
         if (drill == AIM || phase == READY) { out.pin = true; out.pos = spawn_; }
-        const bool touch = std::hypot(in.yaw, in.pitch) > .2f || std::fabs(in.roll) > .2f;
+        const bool touch = std::hypot(in.yaw, in.pitch) > .2f || std::fabs(in.roll) > .2f || in.active;
         if (phase == READY) {
-            if (drill == RECOVER) { out.teleport = true; out.yaw = spawnYaw_; out.pitch = spawnPitch_; out.roll = spawnRoll_; } // no turning before the start
+            if (drill == RECOVER || from != AIR) { out.teleport = true; out.yaw = spawnYaw_; out.pitch = spawnPitch_; out.roll = spawnRoll_; } // no turning before the start
             if (waiting && !touch) { phaseT = 0; return false; }
             waiting = false;
             if (int(phaseT / .33f) != int((phaseT - dt) / .33f) && phaseT < .9f) events |= EV_COUNT;
@@ -313,7 +329,7 @@ private:
     V3 nose_{0, 1, 0}, carPos_;
     float beatGap_ = 0, prevSide_ = 0;
     V3 ball_, drift_, launch_, ballLaunch_, expectVel_, prevBall_; // ball drills
-    float contactGap_ = 1, sinceTouch_ = 0, hitSpeed_ = 0, metric_ = -1, sinceControl_ = 0, extra_ = 0;
+    float contactGap_ = 1, sinceTouch_ = 0, hitSpeed_ = 0, metric_ = -1, sinceControl_ = 0, extra_ = 0, passT_ = 2, airT_ = 0;
 
     float rnd(float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng_); }
 
@@ -321,12 +337,12 @@ private:
     void pickTask() {
         blockCount_ = 0;
         const bool ball = focus == 2 || (focus == 0 && !isBall(drill));
-        auto open = [&](int d, int r) { return unlocked(d, r) && isBall(d) == ball; };
+        auto open = [&](int d, int r) { return unlocked(d, r) && isBall(d) == ball; }; // r is a level slot
         float lo = 10;
         for (int d = 0; d < DRILLS; d++) for (int r = 0; r < ROLLS; r++) if (open(d, r)) lo = std::min(lo, skill[d][r].level);
         float w[DRILLS * ROLLS] = {}, sum = 0;
         for (int d = 0; d < DRILLS; d++) for (int r = 0; r < ROLLS; r++) {
-            if (!open(d, r) || (d == drill && r == rollMode)) continue;
+            if (!open(d, r) || (d == drill && r == slot())) continue;
             sum += w[d * ROLLS + r] = std::exp(-(skill[d][r].level - lo) * .7f);
         }
         float x = rnd(0, sum);
@@ -335,6 +351,8 @@ private:
             drill = i / ROLLS; rollMode = i % ROLLS;
             if ((x -= w[i]) <= 0) break;
         }
+        from = isTakeoff(drill, rollMode) ? (rollMode == LEFT ? GROUND : WALL) : AIR;
+        if (from != AIR) rollMode = ANY;
     }
 
     void resetCounters() {
@@ -342,11 +360,12 @@ private:
         rollGood_ = rollTotal_ = stickGood_ = stickTotal_ = path_ = 0;
         touched_ = false;
         grace_ = .5f;
-        touches = 0; align = 0; controlled = shot = false; onLine = true; board = false; boardTouches = 0; contactGap_ = 1; sinceTouch_ = hitSpeed_ = sinceControl_ = 0; metric_ = -1;
+        touches = 0; align = 0; controlled = shot = false; onLine = true; board = airborne = false; airT_ = 0; boardTouches = 0; contactGap_ = 1; sinceTouch_ = hitSpeed_ = sinceControl_ = 0; metric_ = -1;
     }
 
     void begin(bool teleport) {
         resetCounters();
+        if (!coach && teleport) from = !hasStarts(drill) ? AIR : fromWant == MIXED ? int(rnd(0, 2.999f)) : fromWant;
         if (teleport) {
             phase = READY;
             spawn_ = {0, 0, 1000};
@@ -388,6 +407,33 @@ private:
         ball_.z = std::max(ball_.z, 100.f);
     }
 
+    // The car drives and the ball is passed up from low down; the player picks the moment to jump.
+    void setupTakeoff(float turn) {
+        const float t = lt(cur().level), s = rnd(0, 1) < .5f ? -1.f : 1.f;
+        const bool score = drill == SCORE;
+        const float up = (from == WALL ? lerp(620, 1000, t) : lerp(480, 1100, t)) + rnd(-50, 90); // how far the ball climbs before the meeting point
+        const float T = passT_ = (150 + std::sqrt(22500 + 2 * GRAVITY * up)) / GRAVITY; // it arrives there just past its peak
+        const float y = score ? GOAL_Y - rnd(2400, 3100) : rnd(-1200, 900);
+        if (from == GROUND) {
+            meetAt = {score ? s * rnd(0, lerp(900, 1800, t)) : rnd(-1800, 1800), y, 100 + up};
+            const V3 g = toGoal(meetAt);
+            spawnYaw_ = std::atan2(g.y, g.x) + rnd(-1, 1) * lerp(10, 35, t) * DEG; spawnPitch_ = 0;
+            const V3 f{std::cos(spawnYaw_), std::sin(spawnYaw_), 0};
+            spawn_ = meetAt - f * (950 * T + 150); spawn_.z = RIDE; launch_ = f * 900;
+            for (int i = 0; i < 8; i++) { ballLaunch_ = passTo(meetAt, 700, turn, T); if (std::fabs(meetAt.x - ballLaunch_.x * T) < 3800) break; }
+        } else {
+            const float off = rnd(300, lerp(380, 800, t)); // from the wall
+            meetAt = {s * (WALL_X - off), y, 350 + up};
+            const V3 dir = norm(V3{0, 800 * T, meetAt.z - 450}), roof{-s, 0, 0}, right = cross(roof, dir);
+            spawn_ = {s * (WALL_X - RIDE), meetAt.y - 980 * T, 350};
+            spawnYaw_ = std::atan2(dir.y, dir.x); spawnPitch_ = std::asin(dir.z); spawnRoll_ = std::atan2(-right.z, roof.z);
+            launch_ = dir * 1000;
+            ballLaunch_ = {-s * std::min(rnd(100, lerp(150, 300, t)), (off - BALL_R - 20) / T), 720, 0}; // starts beside the wall, not in it
+        }
+        ballLaunch_.z = GRAVITY * T - 150;
+        ball_ = meetAt - ballLaunch_ * T + V3{0, 0, .5f * GRAVITY * T * T};
+    }
+
     // Start positions for the ball drills.
     void setupBall() {
         const float l = cur().level, t = lt(l);
@@ -401,9 +447,17 @@ private:
             next = {touchRing(), gate.n};
         } else if (drill == CATCH) { // a pass floated up from the side; it peaks just before the meeting point
             const CatchP p = catchP(l);
+            passT_ = p.T;
+            if (from != AIR) return setupTakeoff(p.turn);
             setupPass({rnd(-1600, 1600), rnd(-1400, 600), rnd(900, 1150)}, 250, rnd(680, 820), p.turn, p.T);
         } else if (drill == SCORE) { // the same kind of pass, somewhere in front of goal
             const ScoreP p = scoreP(l);
+            passT_ = p.T;
+            if (from != AIR) {
+                setupTakeoff(p.turn);
+                extra_ = std::max(0.f, (GOAL_Y - meetAt.y - p.dist) / 800.f) + .5f;
+                return;
+            }
             const int was = setup;
             while ((setup = int(rnd(0, 4.999f))) == was) {} // never the same setup twice in a row
             const float s = rnd(0, 1) < .5f ? -1.f : 1.f;
@@ -447,18 +501,18 @@ private:
         startAng_ = angleBetween(aimDir, nose_);
     }
 
-    Gate makeGate(V3 from, V3 dir) {
+    Gate makeGate(V3 at, V3 dir) {
         GateP p = gateP(cur().level);
         float base = std::atan2(dir.y, dir.x), spread = p.turn;
         V3 pos;
         for (int i = 0; i < 400; i++) {
             float yaw = base + rnd(-spread, spread);
             float d = p.dist * rnd(.9f, 1.15f);
-            pos = {from.x + d * std::cos(yaw), from.y + d * std::sin(yaw), std::clamp(from.z + rnd(-1, 1) * lerp(150, 550, lt(cur().level)), 750.f, 1500.f)};
+            pos = {at.x + d * std::cos(yaw), at.y + d * std::sin(yaw), std::clamp(at.z + rnd(-1, 1) * lerp(150, 550, lt(cur().level)), 750.f, 1500.f)};
             if (std::fabs(pos.x) < 2400 && std::fabs(pos.y) < 3300) break;
             spread = std::min(PI, spread + .02f); // near a wall: allow sharper turns until one fits
         }
-        return {pos, norm(pos - from)};
+        return {pos, norm(pos - at)};
     }
 
     V3 ballSpot() const {
@@ -584,7 +638,7 @@ private:
         if (!ok && !touched_) { waiting = true; begin(true); return false; } // nobody was playing: do not score it
         Skill& s = cur();
         const V3 ballAt = prevBall_;
-        last = Trial{drill, rollMode, s.level, ok, liveT, stickTotal_ > .1f ? stickGood_ / stickTotal_ : -1.f, rollShare(),
+        last = Trial{drill, rollMode, from, s.level, ok, liveT, stickTotal_ > .1f ? stickGood_ / stickTotal_ : -1.f, rollShare(),
                      drill == AIM && startAng_ > 0 ? path_ / startAng_ : -1.f, metric_, note};
         lastAge = 0;
         if (drill == AIM) { fxPos = carPos_ + aimDir * AIM_DIST; fxN = aimDir; fxR = AIM_DIST * std::tan(aimP(s.level).tol); }
@@ -646,7 +700,13 @@ private:
         // Let go just before the car arrives: placing the ball every tick would swallow the first part of the hit.
         auto hang = [&] { if (dist < 190.f) return; ball_ = ball_ + drift_ * dt; out.setBall = true; out.ball = ball_; out.ballVel = expectVel_ = drift_; };
 
-        if (in.grounded && !controlled) return finish(false, "HIT THE FLOOR", true);
+        if (from != AIR) {
+            const bool surface = in.grounded || (in.wheels >= 3 && (in.pos.z < 60 || std::fabs(in.pos.x) > WALL_X - 60));
+            if (contact && touches == 1 && airT_ < .05f && sinceTouch_ < .05f) return finish(false, "JUMP FOR IT", true);
+            airT_ = surface ? 0.f : airT_ + dt;
+            airborne = airborne ? touches || !surface : airT_ > .1f; // jumped too early: landing before the first touch is fine
+        }
+        if (in.grounded && !controlled && (from == AIR || touches)) return finish(false, "HIT THE FLOOR", true);
         if (drill == TOUCH) {
             const TouchP p = touchP(l);
             if (!touches) {

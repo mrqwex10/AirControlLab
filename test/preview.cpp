@@ -41,9 +41,9 @@ int main() {
     fs = ImGui::GetIO().Fonts->AddFontFromFileTTF("C:/Windows/Fonts/bahnschrift.ttf", 24); fb = ImGui::GetIO().Fonts->AddFontFromFileTTF("C:/Windows/Fonts/bahnschrift.ttf", 72); (void)body;
 
     struct Scene { const char* name; int d, r; float level; unsigned stopEvent; float after; };
-    for (Scene sc : {Scene{"aim", AIM, LEFT, 1.5f, EV_HOLD, 0}, Scene{"hit", AIM, RIGHT, 3.5f, EV_MILESTONE, .12f}, Scene{"hover", HOVER, SWITCH, 3, EV_SWITCH_SOON, .1f}, Scene{"gates", GATES, RIGHT, 2, EV_SUCCESS, .9f}, Scene{"touch", TOUCH, ANY, 2, EV_GO, .9f}, Scene{"catch", CATCH, ANY, 2, EV_HOLD, .1f}, Scene{"carry", CARRY, ANY, 1.5f, EV_TOUCH, .5f}, Scene{"reset", RESET, ANY, 1, EV_GO, .8f}, Scene{"burst", BURST, LEFT, 1, EV_LEFT, .4f}, Scene{"score", SCORE, ANY, 2, EV_LOCK, .1f}, Scene{"recover", RECOVER, ANY, 2, EV_GO, .5f}, Scene{"miss", AIM, LEFT, 2, EV_FAIL, .1f}}) {
+    for (Scene sc : {Scene{"aim", AIM, LEFT, 1.5f, EV_HOLD, 0}, Scene{"hit", AIM, RIGHT, 3.5f, EV_MILESTONE, .12f}, Scene{"hover", HOVER, SWITCH, 3, EV_SWITCH_SOON, .1f}, Scene{"gates", GATES, RIGHT, 2, EV_SUCCESS, .9f}, Scene{"touch", TOUCH, ANY, 2, EV_GO, .9f}, Scene{"catch", CATCH, ANY, 2, EV_HOLD, .1f}, Scene{"carry", CARRY, ANY, 1.5f, EV_TOUCH, .5f}, Scene{"reset", RESET, ANY, 1, EV_GO, .8f}, Scene{"burst", BURST, LEFT, 1, EV_LEFT, .4f}, Scene{"score", SCORE, ANY, 2, EV_LOCK, .1f}, Scene{"ground", CATCH, ANY, 1, EV_GO, .35f}, Scene{"wall", SCORE, ANY, 1, EV_GO, .35f}, Scene{"recover", RECOVER, ANY, 2, EV_GO, .5f}, Scene{"miss", AIM, LEFT, 2, EV_FAIL, .1f}}) {
         Snapshot s; s.tr = Trainer(21); s.tr.skill[AIM][RIGHT].level = 5.75f; s.tr.skill[HOVER][RIGHT].level = 3.5f; s.tr.skill[AIM][LEFT].level = 2; s.tr.skill[AIM][NOROLL].level = 7.5f;
-        s.tr.skill[sc.d][sc.r].level = sc.level; s.tr.select(sc.d, sc.r); Car c; Ball ball; float p = 0, y = 0, ro = 0, left = -1; int hits = 0; Input in;
+        s.tr.skill[sc.d][sc.r].level = sc.level; s.tr.fromWant = !strcmp(sc.name, "ground") ? GROUND : !strcmp(sc.name, "wall") ? WALL : AIR; s.tr.select(sc.d, sc.r); Car c; Ball ball; float p = 0, y = 0, ro = 0, left = -1; int hits = 0; Input in;
         bool miss = !strcmp(sc.name, "miss");
         for (int i = 0; i < 120 * 90; i++) {
             in = Input{c.pos, c.vel, c.b, p, y, ro, c.pos.z < 20, 1 / 120.f, ball.pos, ball.vel}; Output o; s.tr.tick(in, o);
@@ -61,7 +61,7 @@ int main() {
         float dist = isHold(sc.d) ? 900.f : 290.f; s.cam.f = norm(look * dist + V3{0, 0, -110}); s.cam.pos = in.pos - look * dist + V3{0, 0, 110};
         s.cam.r = norm(cross({0, 0, 1}, s.cam.f)); s.cam.u = cross(s.cam.f, s.cam.r); s.running = true;
         shot(sc.name, [&] { arena(s); Opts o; Hud(ImGui::GetBackgroundDrawList(), s, fs, fb, 1, {float(PW), float(PH)}).draw(o); });
-        if (!strcmp(sc.name, "miss")) for (int i = 0; i < 2; i++) shot("menu", [&] { Opts o; o.coach = false; ImGui::SetNextWindowPos({60, 40}); ImGui::SetNextWindowSize({640, 1000});
+        if (!strcmp(sc.name, "miss")) for (int i = 0; i < 2; i++) shot("menu", [&] { Opts o; o.coach = false; o.drill = SCORE; o.start = GROUND; ImGui::SetNextWindowPos({60, 40}); ImGui::SetNextWindowSize({640, 1000});
             ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(.08f, .10f, .13f, 1)); ImGui::Begin("BakkesMod settings"); settingsPage(s, o, fb, [](auto, auto) {}, [](auto) {}); ImGui::End(); ImGui::PopStyleColor(); });
     }
     auto snd = makeSounds(); std::vector<short> pcm; auto put = [&](int i, float pitch, float gap) { size_t n = size_t(gap * SR); for (size_t k = 0; k < n; k++) for (int ch : {0, 1}) { size_t j = size_t(k * pitch) * 2 + ch; pcm.push_back(short((j < snd[i].size() ? snd[i][j] : 0) * 26000)); } };

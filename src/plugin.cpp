@@ -67,6 +67,7 @@ public:
         cvar("acl_focus", opts.focus, "What the coach trains: 0 both, 1 car drills, 2 ball drills", 0, 2, true);
         cvar("acl_drill", opts.drill, "Drill when coach is off: 0 aim, 1 hover, 2 gates, 3 touch, 4 catch, 5 carry, 6 reset, 7 score, 8 recover, 9 burst", 0, 9, true);
         cvar("acl_roll", opts.roll, "Roll mode when coach is off: 0 left, 1 right, 2 switch, 3 no roll", 0, 3, true);
+        cvar("acl_start", opts.start, "Where Catch and Score start when coach is off: 0 air, 1 ground, 2 wall, 3 mixed", 0, 3, true);
         cvar("acl_guide", opts.guide, "Stick guide: 0 fades by level 5, 1 always, 2 off", 0, 2, false);
         cvar("acl_flip", opts.flip, "Start Catch, Carry, Score and Recover with a flip", false);
         cvar("acl_grid", opts.grid, "Show the level grid", false);
@@ -156,6 +157,7 @@ private:
         std::memset(live.trail, 0, sizeof live.trail);
         live.tr.coach = opts.coach;
         live.tr.focus = opts.focus;
+        live.tr.fromWant = opts.start;
         if (opts.coach) live.tr.start(); else live.tr.select(opts.drill, opts.roll);
         live.running = true;
         publish();
@@ -181,11 +183,11 @@ private:
         const bool fresh = !std::filesystem::exists(path, ec);
         std::ofstream f(path, std::ios::app);
         if (fresh) f << "unix_time,drill,roll,level,success,seconds,stick_accuracy,roll_share,path_ratio,combo,result\n";
-        f << std::time(nullptr) << ',' << acl::drillName(t.drill) << ',' << acl::rollName(t.roll) << ',' << t.level << ',' << t.success << ','
+        f << std::time(nullptr) << ',' << acl::drillName(t.drill) << ',' << (t.from != acl::AIR ? acl::startName(t.from) : acl::rollName(t.roll)) << ',' << t.level << ',' << t.success << ','
           << t.time << ',' << t.stickAcc << ',' << t.rollPct << ',' << (acl::isBall(t.drill) ? t.metric : t.pathRatio) << ',' << live.tr.combo << ',' << t.note << '\n';
     }
 
-    void onInput(CarWrapper car, const ControllerInput& ci) {
+    void onInput(CarWrapper car, ControllerInput& ci) {
         if (!gameWrapper->IsInFreeplay()) return;
         CarWrapper mine = gameWrapper->GetLocalCar();
         if (mine.IsNull() || mine.memory_address != car.memory_address) return;
@@ -201,6 +203,7 @@ private:
         in.b = basis(car.GetRotation());
         in.pitch = ci.Pitch; in.yaw = ci.Yaw; in.roll = ci.Roll;
         in.grounded = car.IsOnGround() && in.pos.z < 120;
+        in.active = std::fabs(ci.Throttle) > .2f || ci.HoldingBoost || ci.Jump;
         in.wheels = car.GetNumWheelContacts();
         BallWrapper ball = server.GetBall();
         if (ball.IsNull()) return;
@@ -211,6 +214,7 @@ private:
         if (live.tr.tick(in, out)) { logTrial(); save(); }
         if (audioOk && opts.sound && live.tr.events) { audio->volume(opts.volume); audio->onEvents(live.tr, opts.beat); }
 
+        if (live.tr.from != acl::AIR && live.tr.phase == acl::Trainer::READY) ci.Jump = 0; // no jumping before the start
         if (out.teleport) {
             car.SetRotation(Rotator(int(out.pitch * CONST_RadToUnrRot), int(out.yaw * CONST_RadToUnrRot), int(out.roll * CONST_RadToUnrRot)));
             car.SetAngularVelocity(Vector(0, 0, 0), false);
@@ -218,7 +222,7 @@ private:
         }
         // Set during the whole countdown: a car that was just on its wheels gets its flip back a moment later.
         if (out.teleport || (acl::isBall(live.tr.drill) && live.tr.phase == acl::Trainer::READY)) {
-            const bool used = !acl::startsWithFlip(live.tr.drill, opts.flip);
+            const bool used = !acl::startsWithFlip(live.tr.drill, opts.flip || live.tr.from != acl::AIR); // takeoffs: the game runs its own jump and flip timer
             car.SetbJumped(used); car.SetbDoubleJumped(used);
         }
         if ((live.tr.events & acl::EV_GO) && live.tr.drill != flipLogged) { // once per drill, to check it in the console
@@ -251,4 +255,4 @@ private:
     }
 };
 
-BAKKESMOD_PLUGIN(AirControlLab, "Air Control Lab", "1.5", PLUGINTYPE_FREEPLAY)
+BAKKESMOD_PLUGIN(AirControlLab, "Air Control Lab", "1.6", PLUGINTYPE_FREEPLAY)
