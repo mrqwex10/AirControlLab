@@ -68,6 +68,7 @@ public:
 
 private:
     float W, H;
+    bool skipCar_ = false;
 
     ImVec2 textSize(ImFont* f, float px, const std::string& x) { return f->CalcTextSizeA(px, FLT_MAX, 0, x.c_str()); }
     // align 0 left, .5 centre, 1 right
@@ -97,6 +98,28 @@ private:
         return std::fabs(out.x) < W * 4 && std::fabs(out.y) < H * 4;
     }
     void line3(V3 a, V3 b, ImU32 c, float w) { ImVec2 p, q; if (project(a, p) && project(b, q)) d->AddLine(p, q, c, w * S); }
+    // True when the car hides this point from the camera.
+    bool behindCar(V3 p) const {
+        const V3 o = s.cam.pos - (s.in.pos + s.in.b.f * 13 + s.in.b.u * 12), v = p - s.cam.pos;
+        const V3 ax[] = {s.in.b.f, s.in.b.r, s.in.b.u};
+        const float half[] = {66, 47, 26};
+        float t0 = 0, t1 = 1;
+        for (int i = 0; i < 3; i++) {
+            const float a = dot(o, ax[i]), b = dot(v, ax[i]);
+            if (std::fabs(b) < 1e-4f) { if (std::fabs(a) > half[i]) return false; continue; }
+            const float n = (-half[i] - a) / b, f = (half[i] - a) / b;
+            t0 = std::max(t0, std::min(n, f)); t1 = std::min(t1, std::max(n, f));
+        }
+        return t0 <= t1;
+    }
+    // Outline exactly as big as the ball looks, with a gap where the car is, so the nose stays visible on a settle.
+    void ballOutline(unsigned col, float a, float w, float part = 1) {
+        const V3 ball = s.in.ball, c = s.cam.pos - ball;
+        const float dd = std::max(dot(c, c), BALL_R * BALL_R * 1.5f);
+        skipCar_ = true;
+        ring(ball, norm(c), BALL_R * std::sqrt(dd / (dd - BALL_R * BALL_R)) + 1, col, a, w, part, false);
+        skipCar_ = false;
+    }
     // Glowing ring, optionally only part of the way round.
     void ring(V3 pos, V3 n, float R, unsigned col, float a, float w, float part = 1, bool glow = true) {
         V3 x = norm(cross(n, std::fabs(n.z) > .9f ? V3{1, 0, 0} : V3{0, 0, 1})), y = cross(x, n) * -1.f;
@@ -107,7 +130,8 @@ private:
             auto flush = [&] { if (c > 1) d->AddPolyline(pts, c, rgba(col, aa), false, ww * S); c = 0; };
             for (int i = 0; i <= int(N * part); i++) {
                 float k = i * 2 * PI / N;
-                if (project(pos + x * (std::cos(k) * R) + y * (std::sin(k) * R), pts[c])) c++; else flush();
+                const V3 p = pos + x * (std::cos(k) * R) + y * (std::sin(k) * R);
+                if (!(skipCar_ && behindCar(p)) && project(p, pts[c])) c++; else flush();
             }
             flush();
         }
@@ -162,15 +186,17 @@ private:
                 line3(s.in.pos, ball, rgba(C_GOOD, .35f), 2);
             } else if (t.drill == SCORE && t.controlled) {
                 goal(C_GOOD, 1, 5);
-                if (!t.shot || t.doubleOn()) { ring(ball, toCam, 112, C_GOOD, .9f, 4); line3(ball, {0, GOAL_Y, 250}, rgba(C_GOOD, .35f), 2); }
+                if (!t.shot || t.doubleOn()) { ballOutline(C_GOOD, .9f, 3); line3(ball, {0, GOAL_Y, 250}, rgba(C_GOOD, .35f), 2); }
             } else {
                 goal(C_NONE, .45f, 2.5f);
                 const float keep = t.drill == SCORE ? scoreP(level, t.ez()).keep : t.drill == CATCH ? catchP(level, t.ez()).keep : carryP(level, t.ez()).keep, dist = len(ball - s.in.pos);
                 const bool live = t.phase == Trainer::LIVE && (t.drill == CARRY || t.touches);
                 const unsigned col = !live ? C_TEXT : dist < keep * .8f && t.onLine ? C_GOOD : dist < keep ? C_RIGHT : C_BAD;
-                ring(ball, toCam, 112, col, .8f, 3.5f);
+                const bool tight = t.drill == SCORE;
+                if (tight) ballOutline(col, live ? .45f : .8f, 2.5f); else ring(ball, toCam, 112, col, .8f, 3.5f);
                 if (t.from != AIR && !t.touches && level < 4) { ring(t.meetAt, norm(s.cam.pos - t.meetAt), 150, C_GOOD, .8f, 3); ring(t.meetAt, norm(s.cam.pos - t.meetAt), 30, 0xFFFFFF, .8f, 2, 1, false); }
-                if (live) ring(ball, toCam, 130, C_GOOD, 1, 6, t.drill != CARRY ? std::min(1.f, t.holdT / (t.drill == SCORE ? scoreP(level, t.ez()).hold : catchP(level, t.ez()).hold)) : std::min(1.f, t.liveT / carryP(level, t.ez()).duration), false);
+                const float held = t.drill != CARRY ? std::min(1.f, t.holdT / (t.drill == SCORE ? scoreP(level, t.ez()).hold : catchP(level, t.ez()).hold)) : std::min(1.f, t.liveT / carryP(level, t.ez()).duration);
+                if (live && tight) ballOutline(C_GOOD, 1, 5, held); else if (live) ring(ball, toCam, 130, C_GOOD, 1, 6, held, false);
                 line3(s.in.pos, ball, rgba(col, .3f), 2);
                 line3(ball, ball + toGoal(ball) * 420, rgba(t.onLine ? C_GOOD : C_RIGHT, .6f), 3); // which way the goal is
             }

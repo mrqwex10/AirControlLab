@@ -27,9 +27,9 @@ void arena(const Snapshot& s) { // stand-in for the game picture
     auto pr = [&](V3 p, ImVec2& o) { V3 v = p - s.cam.pos; float z = dot(v, s.cam.f); if (z < 20) return false; o = {s.cam.cx + s.cam.fx * dot(v, s.cam.r) / z, s.cam.cy - s.cam.fy * dot(v, s.cam.u) / z}; return true; };
     auto ln = [&](V3 a, V3 b, ImU32 c, float w) { ImVec2 p, q; if (pr(a, p) && pr(b, q)) d->AddLine(p, q, c, w); };
     for (int i = -8; i <= 8; i++) for (int j = -10; j < 10; j++) { ln({i * 512.f, j * 512.f, 0}, {i * 512.f, (j + 1) * 512.f, 0}, rgba(0x6E8596, .5f), 1.5f); ln({j * 409.6f, i * 640.f, 0}, {(j + 1) * 409.6f, i * 640.f, 0}, rgba(0x6E8596, .5f), 1.5f); }
+    ImVec2 q; if (isBall(s.tr.drill) && pr(s.in.ball, q)) d->AddCircleFilled(q, s.cam.fx * 92 / dot(s.in.ball - s.cam.pos, s.cam.f), rgba(0x8FA3B5), 48);
     V3 e[8]; for (int i = 0; i < 8; i++) e[i] = s.in.pos + s.in.b.f * (i & 1 ? 60.f : -60.f) + s.in.b.r * (i & 2 ? 42.f : -42.f) + s.in.b.u * (i & 4 ? 18.f : -18.f);
     for (int i = 0; i < 8; i++) for (int b : {1, 2, 4}) if (!(i & b)) ln(e[i], e[i | b], rgba(0xD8E6F5), 3);
-    ImVec2 q; if (isBall(s.tr.drill) && pr(s.in.ball, q)) d->AddCircleFilled(q, s.cam.fx * 92 / dot(s.in.ball - s.cam.pos, s.cam.f), rgba(0x8FA3B5), 48);
 }
 int main() {
     D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &dev, nullptr, &ctx);
@@ -41,7 +41,7 @@ int main() {
     fs = ImGui::GetIO().Fonts->AddFontFromFileTTF("C:/Windows/Fonts/bahnschrift.ttf", 24); fb = ImGui::GetIO().Fonts->AddFontFromFileTTF("C:/Windows/Fonts/bahnschrift.ttf", 72); (void)body;
 
     struct Scene { const char* name; int d, r; float level; unsigned stopEvent; float after; };
-    for (Scene sc : {Scene{"aim", AIM, LEFT, 1.5f, EV_HOLD, 0}, Scene{"hit", AIM, RIGHT, 3.5f, EV_MILESTONE, .12f}, Scene{"hover", HOVER, SWITCH, 3, EV_SWITCH_SOON, .1f}, Scene{"gates", GATES, RIGHT, 2, EV_SUCCESS, .9f}, Scene{"touch", TOUCH, ANY, 2, EV_GO, .9f}, Scene{"catch", CATCH, ANY, 2, EV_HOLD, .1f}, Scene{"carry", CARRY, ANY, 1.5f, EV_TOUCH, .5f}, Scene{"reset", RESET, ANY, 1, EV_GO, .8f}, Scene{"burst", BURST, LEFT, 1, EV_LEFT, .4f}, Scene{"score", SCORE, ANY, 2, EV_LOCK, .1f}, Scene{"ground", CATCH, ANY, 1, EV_GO, .35f}, Scene{"wall", SCORE, ANY, 1, EV_GO, .35f}, Scene{"recover", RECOVER, ANY, 2, EV_GO, .5f}, Scene{"miss", AIM, LEFT, 2, EV_FAIL, .1f}}) {
+    for (Scene sc : {Scene{"aim", AIM, LEFT, 1.5f, EV_HOLD, 0}, Scene{"hit", AIM, RIGHT, 3.5f, EV_MILESTONE, .12f}, Scene{"hover", HOVER, SWITCH, 3, EV_SWITCH_SOON, .1f}, Scene{"gates", GATES, RIGHT, 2, EV_SUCCESS, .9f}, Scene{"touch", TOUCH, ANY, 2, EV_GO, .9f}, Scene{"catch", CATCH, ANY, 2, EV_HOLD, .1f}, Scene{"carry", CARRY, ANY, 1.5f, EV_TOUCH, .5f}, Scene{"reset", RESET, ANY, 1, EV_GO, .8f}, Scene{"burst", BURST, LEFT, 1, EV_LEFT, .4f}, Scene{"score", SCORE, ANY, 2, EV_LOCK, .1f}, Scene{"pass", SCORE, ANY, 1, EV_GO, .7f}, Scene{"settle", SCORE, ANY, 1, EV_TOUCH, .25f}, Scene{"ground", CATCH, ANY, 1, EV_GO, .35f}, Scene{"wall", SCORE, ANY, 1, EV_GO, .35f}, Scene{"recover", RECOVER, ANY, 2, EV_GO, .5f}, Scene{"miss", AIM, LEFT, 2, EV_FAIL, .1f}}) {
         Snapshot s; s.tr = Trainer(21); s.tr.skill[AIM][RIGHT].level = 5.75f; s.tr.skill[HOVER][RIGHT].level = 3.5f; s.tr.skill[AIM][LEFT].level = 2; s.tr.skill[AIM][NOROLL].level = 7.5f;
         s.tr.skill[sc.d][sc.r].level = sc.level; s.tr.fromWant = !strcmp(sc.name, "ground") ? GROUND : !strcmp(sc.name, "wall") ? WALL : AIR; s.tr.select(sc.d, sc.r); Car c; Ball ball; float p = 0, y = 0, ro = 0, left = -1; int hits = 0; Input in;
         bool miss = !strcmp(sc.name, "miss");
@@ -49,7 +49,7 @@ int main() {
             in = Input{c.pos, c.vel, c.b, p, y, ro, c.pos.z < 20, 1 / 120.f, ball.pos, ball.vel}; Output o; s.tr.tick(in, o);
             hits += !!(s.tr.events & EV_SUCCESS);
             memmove(s.trail, s.trail + 1, sizeof s.trail - sizeof s.trail[0]); s.trail[23][0] = y; s.trail[23][1] = p;
-            if (left < 0 && (s.tr.events & sc.stopEvent) && (miss || hits >= 2 || isHold(sc.d) || isBall(sc.d))) left = sc.after;
+            if (left < 0 && (s.tr.events & sc.stopEvent) && ((strcmp(sc.name, "pass") && strcmp(sc.name, "settle")) || s.tr.setup == Trainer::LOW) && (miss || hits >= 2 || isHold(sc.d) || isBall(sc.d))) left = sc.after;
             else if (left >= 0 && (left -= 1 / 120.f) < 0) break;
             if (left == 0) break;
             apply(o, c, ball);
