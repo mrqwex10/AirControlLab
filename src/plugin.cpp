@@ -258,4 +258,4 @@ private:
     }
 };
 
-BAKKESMOD_PLUGIN(AirControlLab, "Air Control Lab", "1.7.1", PLUGINTYPE_FREEPLAY)
+BAKKESMOD_PLUGIN(AirControlLab, "Air Control Lab", "1.7.2", PLUGINTYPE_FREEPLAY)

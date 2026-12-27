@@ -227,8 +227,23 @@ int main() {
           check(!rep && seen == 31 && in, "score: five setups, never the same twice in a row, all inside the arena"); }
         check(!goal(0, true, false).first.success, "score: control without a finish fails");
         check(is(play(RECOVER, 3, [&](Trainer&, Input& in, float x) { if (x > 1) hit(in, {0, 900, 100}); }), true, "RECOVERED"), "recover: touching the ball passes"); check(is(play(RECOVER, 3, [](Trainer&, Input& in, float x) { in.grounded = x > 1; }), false, "HIT THE FLOOR"), "recover: landing fails");
-        auto reset = [&](int wheels) { return play(RESET, 5, [=](Trainer&, Input& in, float x) { if (x > 1) { in.b = basisFrom(0, PI / 2, PI); in.pos = in.ball - V3{0, 0, 115}; in.wheels = wheels; if (!wheels) in.ballVel.z += 80; } }); };
-        r = reset(4); check(is(r, true, "FLIP RESET") && r.first.metric > .95f, "reset: four wheels on the ball passes"); check(is(reset(0), false, "NO RESET"), "reset: touching without the wheels fails");
+        // settle: take a soft first touch; first: wheels during that touch; second: wheels on the ball afterwards
+        auto reset = [&](bool settle, int first, int second) { int n = 0; float t0 = 0; return play(RESET, 5, [&, n, t0, settle, first, second](Trainer& t, Input& in, float x) mutable {
+            if (!n && x > 1.6f) { n = 1; hit(in, settle ? V3{0, 400, 450} : V3{0, 2500, 100}); in.wheels = first; }
+            else if (n && !settle) in.pos = in.ball - V3{0, 1500, 0};
+            else if (n && !t.controlled) { in.pos = in.ball - V3{0, 0, 130}; in.wheels = first; t0 = x; }
+            else if (n) { in.b = basisFrom(0, PI / 2, PI); in.pos = in.ball + V3{0, 0, -115}; in.wheels = x - t0 > .3f ? second : first; } }); };
+        r = reset(true, 0, 4); check(is(r, true, "FLIP RESET") && r.first.metric > .95f && (r.second & EV_LOCK), "reset: settle, then four wheels on the ball passes");
+        check(is(reset(true, 0, 0), false, "NO RESET"), "reset: settling without the wheels fails"); check(is(reset(true, 4, 4), false, "NO RESET"), "reset: a reset on the first touch does not count");
+        check(is(reset(true, 4, 0), false, "NO RESET"), "reset: leaving the ball after a first-touch reset does not count"); check(is(reset(false, 0, 0), false, "BOUNCED AWAY"), "reset: booming the first touch fails"); check(is(play(RESET, 5, [](Trainer&, Input&, float) {}), false, "NO TOUCH"), "reset: missing the pass fails");
+        for (float l : {1.f, 4.f, 7.f, 10.f}) { // the pilot settles the pass; how long is the ball up for the reset after that?
+            Trainer tr(7); tr.skill[RESET][ANY].level = l; tr.select(RESET, ANY); Car c; Ball ball; std::vector<float> air, gap; int n = 0; bool was = false, inside = true;
+            while (n < 300) { Input q{c.pos, c.vel, c.b, tr.guidePitch, tr.guideYaw, 0, c.pos.z < 20, 1 / 120.f, ball.pos, ball.vel}; Output o; if (tr.tick(q, o)) { n++; was = false; tr.skill[RESET][ANY].level = l; }
+                if (tr.controlled && !was) { was = true; air.push_back((ball.vel.z + std::sqrt(ball.vel.z * ball.vel.z + 2 * GRAVITY * std::max(0.f, ball.pos.z - 105))) / GRAVITY); gap.push_back(len(ball.pos - c.pos)); n++; tr.skipTask(); tr.tick(q, o); was = false; inside &= std::fabs(o.ball.x) < 3950 && o.pos.z > 300 && o.pos.z < 1900; }
+                apply(o, c, ball); c.step(tr.guidePitch, tr.guideYaw, 0, tr.phase == Trainer::LIVE && dot(tr.wantedAccel(q), c.b.f) > 529.f, 1 / 120.f); ball.step(c, 1 / 120.f); }
+            std::sort(air.begin(), air.end()); std::sort(gap.begin(), gap.end()); const size_t m = air.size();
+            printf("reset level %2.0f: settled %3d%%, then the ball stays up %.1f s (worst tenth %.1f s), car %.0f away\n", l, int(100 * m / n), m ? air[m / 2] : 0, m ? air[m / 10] : 0, m ? gap[m / 2] : 0);
+            check(m > size_t(n) * (l < 5 ? 70 : 25) / 100 && air[m / 10] > 1.3f && inside, "reset: settling works and leaves time for the reset"); }
     }
 
     { // Takeoffs

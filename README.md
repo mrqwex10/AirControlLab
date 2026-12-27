@@ -38,7 +38,7 @@ Ball drills, roll however you like:
 - Touch: hit the ball on the white spot to send it through a ring
 - Catch: meet a pass, touch it softly toward the goal and stay close
 - Carry: air dribble toward the goal
-- Reset: put all four wheels on the ball
+- Reset: settle a pass with a soft touch, then put all four wheels on the ball
 - Score: control a pass toward the goal, then finish it in the real goal, straight in or as a double tap off the backboard; the setup changes every time
 - Recover: start falling and pointing the wrong way, get back to the ball
 
@@ -48,7 +48,7 @@ Catch, Carry, Score and Recover start without a flip, because in a match it is g
 
 Catch and Score can start in the air, driving on the ground, or driving up a side wall ("Start from" in the settings). From the ground and wall you choose when to jump, with a normal flip timer, and each start has its own level.
 
-The coach unlocks Carry at Catch level 2.5 and Reset at Touch level 2.5, Score at Catch level 2.5, and rolling Hover at Burst level 3. Any drill can be picked by hand in F2 > Plugins.
+The coach unlocks Carry at Catch level 2.5 and Score at Catch level 2.5, Reset at Touch and Catch level 2.5, and rolling Hover at Burst level 3. Any drill can be picked by hand in F2 > Plugins.
 
 ## Building it yourself
 
