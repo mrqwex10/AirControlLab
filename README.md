@@ -39,13 +39,18 @@ Ball drills, roll however you like:
 - Touch: hit the ball on the white spot to send it through a ring
 - Catch: meet a pass, touch it softly toward the goal and stay close
 - Carry: air dribble toward the goal
-- Reset: settle a pass with a soft touch, put all four wheels on the ball, then use the flip to score. It starts driving up a side wall or in the air with the ball ahead of you. The reset passes the attempt, the goal is a bonus
+- Reset: put all four wheels on the ball, then use the flip to score. The reset passes the attempt, the goal is a bonus. Three setups:
+  - Wall: drive up the side wall, jump off and get the reset near the ball's peak
+  - Mid boost: start at the side boost and follow the ball up the wall
+  - Pop: around midfield, take a small touch forward, get the reset while the ball falls slowly, then side flip right away to pop it up
 - Score: control a pass toward the goal, then finish it in the real goal, straight in or as a double tap off the backboard; the setup changes every time
 - Recover: start falling and pointing the wrong way, get back to the ball
 
 In Catch, Carry and Score, staying close only counts while the ball heads for the goal. Passes start on that line and cross it more at higher levels.
 
 Catch, Carry, Score and Recover start without a flip, because in a match it is gone by the time you have settled the ball. Landing or a flip reset gives it back. You can switch the flip on in the settings.
+
+Limited boost ("Limited boost in ball drills" in the settings) gives you one tank per attempt. It is full at level 1 and smaller at higher levels, and the number under your car shows what is left.
 
 Catch and Score can start in the air, driving on the ground, or driving up a side wall ("Start from" in the settings). From the ground and wall you choose when to jump, with a normal flip timer, and each start has its own level.
 

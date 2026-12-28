@@ -68,9 +68,10 @@ public:
         cvar("acl_drill", opts.drill, "Drill when coach is off: 0 aim, 1 hover, 2 gates, 3 touch, 4 catch, 5 carry, 6 reset, 7 score, 8 recover, 9 burst, 10 match", 0, 10, true);
         cvar("acl_roll", opts.roll, "Roll mode when coach is off: 0 left, 1 right, 2 switch, 3 no roll", 0, 3, true);
         cvar("acl_rank", opts.rank, "Your rank: 0 not set, 1 Diamond, 2 Champion, 3 GC, 4 SSL", 0, 4, true);
-        cvar("acl_start", opts.start, "Where Catch and Score start when coach is off: 0 air, 1 ground, 2 wall, 3 mixed", 0, 3, true);
+        cvar("acl_start", opts.start, "Where Catch, Score and Reset start when coach is off: 0 air (pop reset), 1 ground (mid boost), 2 wall, 3 mixed", 0, 3, true);
         cvar("acl_guide", opts.guide, "Stick guide: 0 fades by level 5, 1 always, 2 off", 0, 2, false);
         cvar("acl_flip", opts.flip, "Start Catch, Carry, Score and Recover with a flip", false);
+        cvar("acl_boost", opts.boost, "Ball drills: one tank of boost per attempt", false);
         cvar("acl_grid", opts.grid, "Show the level grid", false);
         cvar("acl_sound", opts.sound, "Sound cues", false);
         cvar("acl_beat", opts.beat, "Tick when the target passes over the roof", false);
@@ -167,6 +168,7 @@ private:
     }
     void stop() {
         live.running = false;
+        if (CarWrapper car = gameWrapper->GetLocalCar(); !car.IsNull()) if (BoostWrapper b = car.GetBoostComponent(); !b.IsNull()) b.SetCurrentBoostAmount(1.f); // hand back a full tank
         save();
         publish();
         if (open) cvarManager->executeCommand(std::string("togglemenu ") + MENU, false);
@@ -185,9 +187,9 @@ private:
         std::error_code ec;
         const bool fresh = !std::filesystem::exists(path, ec);
         std::ofstream f(path, std::ios::app);
-        if (fresh) f << "unix_time,drill,roll,level,success,seconds,stick_accuracy,roll_share,path_ratio,combo,result\n";
+        if (fresh) f << "unix_time,drill,roll,level,success,seconds,stick_accuracy,roll_share,path_ratio,combo,result,boost_used\n";
         f << std::time(nullptr) << ',' << acl::drillName(t.drill) << ',' << (t.from != acl::AIR ? acl::startName(t.from) : acl::rollName(t.roll)) << ',' << t.level << ',' << t.success << ','
-          << t.time << ',' << t.stickAcc << ',' << t.rollPct << ',' << (acl::freeRoll(t.drill) ? t.metric : t.pathRatio) << ',' << live.tr.combo << ',' << t.note << '\n';
+          << t.time << ',' << t.stickAcc << ',' << t.rollPct << ',' << (acl::freeRoll(t.drill) ? t.metric : t.pathRatio) << ',' << live.tr.combo << ',' << t.note << ',' << t.boost << '\n';
     }
 
     void onInput(CarWrapper car, ControllerInput& ci) {
@@ -207,12 +209,15 @@ private:
         in.pitch = ci.Pitch; in.yaw = ci.Yaw; in.roll = ci.Roll;
         in.grounded = car.IsOnGround() && in.pos.z < 120;
         in.active = std::fabs(ci.Throttle) > .2f || ci.HoldingBoost || ci.Jump;
+        in.boosting = ci.HoldingBoost || ci.ActivateBoost;
+        in.flip = car.HasFlip();
         in.wheels = car.GetNumWheelContacts();
         BallWrapper ball = server.GetBall();
         if (ball.IsNull()) return;
         in.ball = my(ball.GetLocation()); in.ballVel = my(ball.GetVelocity());
         live.in = in;
 
+        live.tr.limited = opts.boost;
         acl::Output out;
         if (live.tr.tick(in, out)) { logTrial(); save(); }
         if (audioOk && opts.sound && live.tr.events) { audio->volume(opts.volume); audio->onEvents(live.tr, opts.beat); }
@@ -234,7 +239,11 @@ private:
         }
         if (out.teleport || out.pin) { car.SetLocation(bm(out.pos)); car.SetVelocity(bm(out.vel)); }
         BoostWrapper boost = car.GetBoostComponent();
-        if (!boost.IsNull() && boost.GetCurrentBoostAmount() < .5f) boost.SetCurrentBoostAmount(1.f);
+        if (!boost.IsNull()) {
+            if (live.tr.onTank()) boost.SetCurrentBoostAmount(live.tr.boostLeft() / 100.f);
+            else if (boost.GetCurrentBoostAmount() < .5f) boost.SetCurrentBoostAmount(1.f);
+        }
+        if (out.noBoost) { ci.HoldingBoost = 0; ci.ActivateBoost = 0; }
         if (out.setBall) { ball.SetLocation(bm(out.ball)); ball.SetVelocity(bm(out.ballVel)); }
     }
 
@@ -258,4 +267,4 @@ private:
     }
 };
 
-BAKKESMOD_PLUGIN(AirControlLab, "Air Control Lab", "1.8", PLUGINTYPE_FREEPLAY)
+BAKKESMOD_PLUGIN(AirControlLab, "Air Control Lab", "1.9", PLUGINTYPE_FREEPLAY)
