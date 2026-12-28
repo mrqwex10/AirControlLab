@@ -101,13 +101,16 @@ Res run(int d, int r, float level, Pilot who, int trials, unsigned seed, int ran
     return res;
 }
 // Takeoff pilot: drive under the ball, jump when the climb would take `lead` seconds more than the ball needs, then follow the guide.
-Res takeoff(int d, int from, float level, float lead, int trials, unsigned seed, int* control = nullptr) {
-    Trainer tr(seed); tr.coach = false; tr.skill[d][from == GROUND ? LEFT : RIGHT].level = level; tr.fromWant = from; tr.select(d, ANY);
+struct Settle { std::vector<float> air, gap, goal; }; // reset: the moment the pass is under control
+Res takeoff(int d, int from, float level, float lead, int trials, unsigned seed, int* control = nullptr, Settle* st = nullptr) {
+    Trainer tr(seed); tr.coach = false; tr.skill[d][from == GROUND ? LEFT : RIGHT].level = level; tr.fromWant = from; tr.select(d, ANY); if (st) tr.skill[d][ANY].level = level;
+    auto again = [&] { while (st && tr.from != from) tr.skipTask(); }; again();
     Car c; Ball ball; Driver dr; Res res; float p = 0, y = 0; bool ctl = false;
     for (int i = 0; i < 120 * 60 * 60 && res.n < trials; i++) {
         const bool surf = dr.on; Input in{c.pos, c.vel, c.b, p, y, 0, surf && c.pos.z < 20, 1 / 120.f, ball.pos, ball.vel}; in.wheels = surf ? 4 : 0; in.active = true; Output o;
-        if (tr.tick(in, o)) { res.n++; res.win += tr.last.success; if (!tr.last.success) res.notes[tr.last.note]++; res.t += tr.last.time; tr.cur().level = level; if (control) *control += ctl || (d == CATCH && tr.last.success); }
+        if (tr.tick(in, o)) { res.n++; res.win += tr.last.success; if (!tr.last.success) res.notes[tr.last.note]++; res.t += tr.last.time; tr.cur().level = level; again(); if (control) *control += ctl || (d == CATCH && tr.last.success); }
         ctl = tr.controlled;
+        if (st && ctl) { st->air.push_back((ball.vel.z + std::sqrt(ball.vel.z * ball.vel.z + 2 * GRAVITY * std::max(0.f, ball.pos.z - 105))) / GRAVITY); st->gap.push_back(len(ball.pos - c.pos)); st->goal.push_back(GOAL_Y - ball.pos.y); res.n++; do tr.skipTask(); while (tr.from != from); ctl = false; continue; }
         apply(o, c, ball); if (o.teleport) dr.place(c);
         if (tr.phase != Trainer::LIVE) continue;
         const V3 to = tr.meetAt - V3{0, 0, from == WALL ? -96.f : 150.f} - c.pos; const float left = std::max(.05f, tr.passT() - tr.liveT);
@@ -228,22 +231,32 @@ int main() {
         check(!goal(0, true, false).first.success, "score: control without a finish fails");
         check(is(play(RECOVER, 3, [&](Trainer&, Input& in, float x) { if (x > 1) hit(in, {0, 900, 100}); }), true, "RECOVERED"), "recover: touching the ball passes"); check(is(play(RECOVER, 3, [](Trainer&, Input& in, float x) { in.grounded = x > 1; }), false, "HIT THE FLOOR"), "recover: landing fails");
         // settle: take a soft first touch; first: wheels during that touch; second: wheels on the ball afterwards
-        auto reset = [&](bool settle, int first, int second) { int n = 0; float t0 = 0; return play(RESET, 5, [&, n, t0, settle, first, second](Trainer& t, Input& in, float x) mutable {
+        auto reset = [&](bool settle, int first, int second, int after = 0) { int n = 0; float t0 = 0; return play(RESET, 5, [&, n, t0, settle, first, second, after](Trainer& t, Input& in, float x) mutable {
             if (!n && x > 1.6f) { n = 1; hit(in, settle ? V3{0, 400, 450} : V3{0, 2500, 100}); in.wheels = first; }
             else if (n && !settle) in.pos = in.ball - V3{0, 1500, 0};
             else if (n && !t.controlled) { in.pos = in.ball - V3{0, 0, 130}; in.wheels = first; t0 = x; }
+            else if (n == 1 && t.gotReset && after) { n = 2; V3 to = V3{after == 1 ? 0.f : 2500.f, GOAL_Y, 300} - in.ball; float T = len(to) / 2000; hit(in, to * (1 / T) + V3{0, 0, .5f * GRAVITY * T}); }
+            else if (n == 2 || t.gotReset) in.pos = in.ball - V3{0, 600, 0};
             else if (n) { in.b = basisFrom(0, PI / 2, PI); in.pos = in.ball + V3{0, 0, -115}; in.wheels = x - t0 > .3f ? second : first; } }); };
-        r = reset(true, 0, 4); check(is(r, true, "FLIP RESET") && r.first.metric > .95f && (r.second & EV_LOCK), "reset: settle, then four wheels on the ball passes");
+        r = reset(true, 0, 4); check(is(r, true, "FLIP RESET") && r.first.metric > .95f && (r.second & EV_LOCK), "reset: settle, then four wheels on the ball passes, even without a goal");
+        r = reset(true, 0, 4, 1); check(is(r, true, "RESET GOAL") && (r.second & EV_MILESTONE), "reset: a shot after the reset is a goal"); check(is(reset(true, 0, 4, 2), true, "FLIP RESET"), "reset: missing the goal keeps the reset");
         check(is(reset(true, 0, 0), false, "NO RESET"), "reset: settling without the wheels fails"); check(is(reset(true, 4, 4), false, "NO RESET"), "reset: a reset on the first touch does not count");
         check(is(reset(true, 4, 0), false, "NO RESET"), "reset: leaving the ball after a first-touch reset does not count"); check(is(reset(false, 0, 0), false, "BOUNCED AWAY"), "reset: booming the first touch fails"); check(is(play(RESET, 5, [](Trainer&, Input&, float) {}), false, "NO TOUCH"), "reset: missing the pass fails");
-        for (float l : {1.f, 4.f, 7.f, 10.f}) { // the pilot settles the pass; how long is the ball up for the reset after that?
-            Trainer tr(7); tr.skill[RESET][ANY].level = l; tr.select(RESET, ANY); Car c; Ball ball; std::vector<float> air, gap; int n = 0; bool was = false, inside = true;
-            while (n < 300) { Input q{c.pos, c.vel, c.b, tr.guidePitch, tr.guideYaw, 0, c.pos.z < 20, 1 / 120.f, ball.pos, ball.vel}; Output o; if (tr.tick(q, o)) { n++; was = false; tr.skill[RESET][ANY].level = l; }
-                if (tr.controlled && !was) { was = true; air.push_back((ball.vel.z + std::sqrt(ball.vel.z * ball.vel.z + 2 * GRAVITY * std::max(0.f, ball.pos.z - 105))) / GRAVITY); gap.push_back(len(ball.pos - c.pos)); n++; tr.skipTask(); tr.tick(q, o); was = false; inside &= std::fabs(o.ball.x) < 3950 && o.pos.z > 300 && o.pos.z < 1900; }
-                apply(o, c, ball); c.step(tr.guidePitch, tr.guideYaw, 0, tr.phase == Trainer::LIVE && dot(tr.wantedAccel(q), c.b.f) > 529.f, 1 / 120.f); ball.step(c, 1 / 120.f); }
-            std::sort(air.begin(), air.end()); std::sort(gap.begin(), gap.end()); const size_t m = air.size();
-            printf("reset level %2.0f: settled %3d%%, then the ball stays up %.1f s (worst tenth %.1f s), car %.0f away\n", l, int(100 * m / n), m ? air[m / 2] : 0, m ? air[m / 10] : 0, m ? gap[m / 2] : 0);
-            check(m > size_t(n) * (l < 5 ? 70 : 25) / 100 && air[m / 10] > 1.3f && inside, "reset: settling works and leaves time for the reset"); }
+        for (int f : {WALL, AIR}) for (float l : {1.f, 4.f, 7.f, 10.f}) { // the pilot settles the pass; how long is the ball up for the reset after that?
+            Settle st; Res x;
+            if (f == WALL) x = takeoff(RESET, WALL, l, .53f, 200, 7, nullptr, &st);
+            else { Trainer tr(7); tr.skill[RESET][ANY].level = l; tr.select(RESET, ANY); Car c; Ball ball; auto again = [&] { while (tr.from != AIR) tr.skipTask(); }; again();
+                while (x.n < 200) { Input q{c.pos, c.vel, c.b, tr.guidePitch, tr.guideYaw, 0, c.pos.z < 20, 1 / 120.f, ball.pos, ball.vel}; Output o; if (tr.tick(q, o)) { x.n++; x.notes[tr.last.note]++; tr.skill[RESET][ANY].level = l; again(); }
+                    if (tr.controlled) { st.air.push_back((ball.vel.z + std::sqrt(ball.vel.z * ball.vel.z + 2 * GRAVITY * std::max(0.f, ball.pos.z - 105))) / GRAVITY); st.gap.push_back(len(ball.pos - c.pos)); st.goal.push_back(GOAL_Y - ball.pos.y); x.n++; do tr.skipTask(); while (tr.from != AIR); continue; }
+                    apply(o, c, ball); c.step(tr.guidePitch, tr.guideYaw, 0, tr.phase == Trainer::LIVE && dot(tr.wantedAccel(q), c.b.f) > 529.f, 1 / 120.f); ball.step(c, 1 / 120.f); } }
+            for (auto* v : {&st.air, &st.gap, &st.goal}) std::sort(v->begin(), v->end()); const size_t m = st.air.size(); auto at = [&](std::vector<float>& v, float q) { return m ? v[size_t(q * (m - 1))] : 0.f; };
+            printf("reset %-4s level %2.0f: settled %3d%%, then the ball stays up %.1f s (worst tenth %.1f s), car %.0f away, goal %.0f away (nearest %.0f)", startName(f), l, int(100 * m / x.n), at(st.air, .5f), at(st.air, .1f), at(st.gap, .5f), at(st.goal, .5f), at(st.goal, 0));
+            for (auto& n : x.notes) printf(" [%s x%d]", n.first.c_str(), n.second); puts("");
+            check(m > size_t(x.n) * (l < 5 ? 70 : 25) / 100 && at(st.air, .1f) > 1.3f && at(st.goal, 0) > 1200, "reset: settling works and leaves time and room for the reset and a shot"); }
+        { Trainer v(4); v.select(RESET, ANY); int wall = 0; bool in = true, ahead = true;
+          for (int i = 0; i < 3000; i++) { v.skill[RESET][ANY].level = float(1 + i % 10); v.skipTask(); Input q; Output o; v.tick(q, o); wall += v.from == WALL; const V3 d = o.ball - o.pos, look{std::cos(o.yaw), std::sin(o.yaw), 0};
+              ahead &= dot(d, look) > 0; in &= std::fabs(o.pos.x) < 4080 && std::fabs(o.pos.y) < 4900 && std::fabs(o.ball.x) < 4096 - BALL_R && std::fabs(o.ball.y) < 4900 && o.ball.z > 95 && len(d) > 230; }
+          printf("reset starts: %d%% off the wall\n", wall / 30); check(ahead, "reset: the ball never starts behind the car"); check(in && wall > 1800 && wall < 2250, "reset: mostly wall starts, all inside the arena"); }
     }
 
     { // Takeoffs

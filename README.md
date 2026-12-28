@@ -38,7 +38,7 @@ Ball drills, roll however you like:
 - Touch: hit the ball on the white spot to send it through a ring
 - Catch: meet a pass, touch it softly toward the goal and stay close
 - Carry: air dribble toward the goal
-- Reset: settle a pass with a soft touch, then put all four wheels on the ball
+- Reset: settle a pass with a soft touch, put all four wheels on the ball, then use the flip to score. It starts driving up a side wall or in the air with the ball ahead of you. The reset passes the attempt, the goal is a bonus
 - Score: control a pass toward the goal, then finish it in the real goal, straight in or as a double tap off the backboard; the setup changes every time
 - Recover: start falling and pointing the wrong way, get back to the ball
 

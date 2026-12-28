@@ -34,7 +34,7 @@ inline std::string goalText(const Trainer& t) {
     case TOUCH: return "Hit the ball on the white spot to send it through the green ring.";
     case CATCH: return "Touch it softly toward the goal and stay close to it.";
     case CARRY: return "Air dribble toward the goal: stay under the ball and keep tapping it.";
-    default: return t.controlled ? "Now flip reset: put all four wheels on the ball." : "Touch it softly and stay close, then get the flip reset.";
+    default: return t.gotReset ? "You have your flip back. Put it in the goal." : t.controlled ? "Now flip reset: put all four wheels on the ball." : "Touch it softly and stay close, then get the flip reset and score.";
     }
 }
 
@@ -175,7 +175,8 @@ private:
                     ring(spot, t.gate.n, 34, 0xFFFFFF, 1, 4);
                     ring(spot, t.gate.n, 12, 0xFFFFFF, 1, 4, 1, false);
                 }
-            } else if (t.drill == RESET && t.controlled) {
+            } else if (t.drill == RESET && t.controlled && !t.gotReset) {
+                goal(C_NONE, .45f, 2.5f);
                 const V3 car = s.in.pos, side = norm(car - ball), belly = s.in.b.u * -1.f;
                 const unsigned col = t.align > .92f ? C_GOOD : t.align > .6f ? C_RIGHT : 0xFFFFFF;
                 ring(ball + side * (BALL_R + 4), side, 48, col, 1, 4);
@@ -184,11 +185,11 @@ private:
             } else if (t.drill == RECOVER) {
                 ring(ball, toCam, 125, C_GOOD, 1, 5);
                 line3(s.in.pos, ball, rgba(C_GOOD, .35f), 2);
-            } else if (t.drill == SCORE && t.controlled) {
+            } else if ((t.drill == SCORE && t.controlled) || t.gotReset) {
                 goal(C_GOOD, 1, 5);
                 if (!t.shot || t.doubleOn()) { ballOutline(C_GOOD, .9f, 3); line3(ball, {0, GOAL_Y, 250}, rgba(C_GOOD, .35f), 2); }
             } else {
-                if (t.drill != RESET) goal(C_NONE, .45f, 2.5f);
+                goal(C_NONE, .45f, 2.5f);
                 const float keep = t.drill == RESET ? resetP(level, t.ez()).keep : t.drill == SCORE ? scoreP(level, t.ez()).keep : t.drill == CATCH ? catchP(level, t.ez()).keep : carryP(level, t.ez()).keep, dist = len(ball - s.in.pos);
                 const bool live = t.phase == Trainer::LIVE && (t.drill == CARRY || t.touches);
                 const unsigned col = !live ? C_TEXT : dist < keep * .8f && t.onLine ? C_GOOD : dist < keep ? C_RIGHT : C_BAD;
@@ -262,8 +263,8 @@ private:
         if (t.drill == AIM && t.holdT >= aimP(level, t.ez()).hold) text(cx, H * .30f, 44, sideColor(req), "KEEP ROLLING", 1, .5f);
         bar(cx - w / 2 + 22 * S, y + h - 16 * S, w - 44 * S, 6 * S, hover ? 1 - left : left, hover ? C_GOOD : left < .3f ? C_BAD : C_TEXT);
 
-        if (t.drill == SCORE && t.phase == Trainer::LIVE && t.controlled && (!t.shot || t.doubleOn())) text(cx, y + h + 50 * S, 34, C_GOOD, t.doubleOn() ? "DOUBLE TAP" : "NOW SCORE", 1, .5f);
-        if (t.drill == RESET && t.phase == Trainer::LIVE && t.controlled) text(cx, y + h + 50 * S, 34, C_GOOD, "NOW RESET", 1, .5f);
+        if ((t.drill == SCORE || t.gotReset) && t.phase == Trainer::LIVE && t.controlled && (!t.shot || t.doubleOn())) text(cx, y + h + 50 * S, 34, C_GOOD, t.doubleOn() ? "DOUBLE TAP" : "NOW SCORE", 1, .5f);
+        if (t.drill == RESET && t.phase == Trainer::LIVE && t.controlled && !t.gotReset) text(cx, y + h + 50 * S, 34, C_GOOD, "NOW RESET", 1, .5f);
         if (t.phase == Trainer::LIVE && t.touches && !t.onLine && !t.controlled) text(cx, y + h + 50 * S, 34, C_RIGHT, "TOWARD GOAL", 1, .5f);
         if (t.waiting) text(cx, H * .30f, 40, C_TEXT, "MOVE THE STICK TO START", 1, .5f);
         else if (t.phase == Trainer::READY) {

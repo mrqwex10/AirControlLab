@@ -99,12 +99,12 @@ inline GateP gateP(float l, float e = 0) { float t = lt(l); return {lerp(420, 17
 struct TouchP { float radius, limit, spread, drift; };
 struct CatchP { float keep, hold, turn, T; }; // turn: how far off the goal line the pass travels
 struct CarryP { float keep, duration; int touches; };
-struct ResetP { float limit, keep, hold, turn, T, height; }; // settle a pass, then put the wheels on it; limit runs from the settle
+struct ResetP { float limit, keep, hold, turn, T, height; }; // settle a pass, put the wheels on it, then shoot; limit runs from the settle
 constexpr float TOUCH_DIST = 900.f; // from the ball to its target ring
 inline TouchP touchP(float l, float e = 0) { float t = lt(l); return {lerp(560, 290, t) + 160 * e, lerp(6, 4.5f, t) + 2 * e, lerp(6, 30, t) * DEG, l < 5 ? 0 : lerp(0, 200, (l - 4) / 6)}; }
 inline CatchP catchP(float l, float e = 0) { float t = lt(l); return {lerp(500, 360, t) + 100 * e, lerp(.7f, 1.4f, t) - .25f * e, lerp(18, 45, t) * DEG, lerp(2.f, 1.7f, t)}; }
 inline CarryP carryP(float l, float e = 0) { float t = lt(l); return {lerp(450, 320, t) + 100 * e, lerp(2.2f, 5, t) - .6f * e, int(lerp(2, 5.01f, t))}; }
-inline ResetP resetP(float l, float e = 0) { float t = lt(l); return {lerp(6, 4, t) + e, lerp(560, 400, t) + 100 * e, lerp(.25f, .45f, t), lerp(10, 37, t) * DEG, lerp(2.f, 1.7f, t), lerp(1600, 1400, t)}; } // higher means more time before it drops
+inline ResetP resetP(float l, float e = 0) { float t = lt(l); return {lerp(6, 4, t) + e, lerp(560, 400, t) + 100 * e, lerp(.25f, .45f, t), lerp(10, 37, t) * DEG, lerp(1.7f, 1.5f, t), lerp(1600, 1400, t)}; } // higher means more time before it drops
 
 // Burst: hover, but roll only in short bursts with a rest between them. The rests shrink until it is Hover.
 struct BurstP { float roll, rest; };
@@ -175,6 +175,7 @@ public:
     int touches = 0, controlTouches = 0;
     bool controlled = false, shot = false; // score and reset: the pass is under control / score: hit again after that
     enum Setup { CENTRE, WIDE, DEEP, HIGH, LOW };
+    bool gotReset = false; // reset: the wheels were on the ball, now finish it
     int setup = -1;      // score: where the pass goes
     bool board = false;  // score: the ball came back off the backboard
     int boardTouches = 0;
@@ -223,7 +224,7 @@ public:
     HoverP holdP() const { const float l = skill[drill][rollMode].level; return drill == BURST ? burstHold(l, ez()) : hoverP(l, ez()); }
     float passT() const { return passT_; } // when the ball reaches the meeting point
     float ez() const { return rankEase(rank) * std::clamp((4.f - cur().level) / 3.f, 0.f, 1.f); }
-    int slot() const { return from == GROUND ? LEFT : from == WALL ? RIGHT : rollMode; }
+    int slot() const { return drill == RESET ? rollMode : from == GROUND ? LEFT : from == WALL ? RIGHT : rollMode; }
     Skill& cur() { return skill[drill][slot()]; }
     const Skill& cur() const { return skill[drill][slot()]; }
 
@@ -252,11 +253,11 @@ public:
         case CARRY: return carryP(l, ez()).duration;
         case SCORE: return controlled ? scoreP(l, ez()).finish + extra_ + (board ? 2.f : 0.f) : passT_ + 1.5f;
         case RECOVER: return recoverP(l, ez()).limit;
-        default: return controlled ? resetP(l, ez()).limit : passT_ + 1.5f;
+        default: return gotReset ? finishT_ + (board ? 2.f : 0.f) : controlled ? resetP(l, ez()).limit : passT_ + 1.5f;
         }
     }
 
-    float clock() const { return controlled ? sinceControl_ : liveT; } // runs against timeLimit()
+    float clock() const { return gotReset ? sinceReset_ : controlled ? sinceControl_ : liveT; } // runs against timeLimit()
 
     // Returns true when an attempt finished; details are in `last`.
     bool tick(const Input& in, Output& out) {
@@ -344,7 +345,7 @@ private:
     bool wheelsOff_ = false; // reset: the wheels left the ball after the settle
     float beatGap_ = 0, prevSide_ = 0;
     V3 ball_, drift_, launch_, ballLaunch_, expectVel_, prevBall_; // ball drills
-    float contactGap_ = 1, sinceTouch_ = 0, hitSpeed_ = 0, metric_ = -1, sinceControl_ = 0, extra_ = 0, passT_ = 2, airT_ = 0;
+    float contactGap_ = 1, sinceTouch_ = 0, hitSpeed_ = 0, metric_ = -1, sinceControl_ = 0, extra_ = 0, passT_ = 2, sinceReset_ = 0, finishT_ = 4, airT_ = 0;
 
     float rnd(float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng_); }
 
@@ -375,12 +376,13 @@ private:
         rollGood_ = rollTotal_ = stickGood_ = stickTotal_ = path_ = 0;
         touched_ = false;
         grace_ = .5f;
-        touches = 0; align = 0; controlled = shot = false; onLine = true; board = airborne = false; airT_ = 0; boardTouches = 0; contactGap_ = 1; sinceTouch_ = hitSpeed_ = sinceControl_ = 0; metric_ = -1;
+        touches = 0; align = 0; controlled = shot = gotReset = false; sinceReset_ = 0; onLine = true; board = airborne = false; airT_ = 0; boardTouches = 0; contactGap_ = 1; sinceTouch_ = hitSpeed_ = sinceControl_ = 0; metric_ = -1;
     }
 
     void begin(bool teleport) {
         resetCounters();
         if (!coach && teleport) from = !hasStarts(drill) ? AIR : fromWant == MIXED ? int(rnd(0, 2.999f)) : fromWant;
+        if (teleport && drill == RESET) from = rnd(0, 1) < .67f ? WALL : AIR; // mostly off the side wall, the way resets come up in a match
         if (teleport) {
             phase = READY;
             spawn_ = {0, 0, 1000};
@@ -408,11 +410,11 @@ private:
     }
 
     // Put the car behind and below the meeting point, facing roughly the goal, and send the ball there.
-    void setupPass(V3 meet, float below, float speed, float turn, float T) {
+    void setupPass(V3 meet, float below, float speed, float turn, float T, float back = 1000, float push = 450) {
         const V3 g = toGoal(meet);
         spawnYaw_ = std::atan2(g.y, g.x) + rnd(-1, 1) * lerp(12, 35, lt(cur().level)) * DEG;
         const V3 f{std::cos(spawnYaw_), std::sin(spawnYaw_), 0};
-        spawn_ = meet - f * 1000 - V3{0, 0, below}; spawnPitch_ = 30 * DEG; launch_ = f * 450 + V3{0, 0, 250};
+        spawn_ = meet - f * back - V3{0, 0, below}; spawnPitch_ = 30 * DEG; launch_ = f * push + V3{0, 0, 250};
         for (int i = 0; i < 8; i++) { // stay inside the side walls
             ballLaunch_ = passTo(meet, speed, turn, T);
             ball_ = meet - ballLaunch_ * T + V3{0, 0, .5f * GRAVITY * T * T};
@@ -425,10 +427,10 @@ private:
     // The car drives and the ball is passed up from low down; the player picks the moment to jump.
     void setupTakeoff(float turn) {
         const float t = lt(cur().level), s = rnd(0, 1) < .5f ? -1.f : 1.f;
-        const bool score = drill == SCORE;
-        const float up = (from == WALL ? lerp(620, 1000, t) : lerp(480, 1100, t)) + rnd(-50, 90); // how far the ball climbs before the meeting point
+        const bool score = drill == SCORE, reset = drill == RESET;
+        const float up = reset ? resetP(cur().level, ez()).height - 350 + rnd(-50, 50) : (from == WALL ? lerp(620, 1000, t) : lerp(480, 1100, t)) + rnd(-50, 90); // how far the ball climbs before the meeting point
         const float T = passT_ = (150 + std::sqrt(22500 + 2 * GRAVITY * up)) / GRAVITY; // it arrives there just past its peak
-        const float y = score ? GOAL_Y - rnd(2400, 3100) : rnd(-1200, 900);
+        const float y = reset ? GOAL_Y - rnd(2600, 3200) : score ? GOAL_Y - rnd(2400, 3100) : rnd(-1200, 900);
         if (from == GROUND) {
             meetAt = {score ? s * rnd(0, lerp(900, 1800, t)) : rnd(-1800, 1800), y, 100 + up};
             const V3 g = toGoal(meetAt);
@@ -437,7 +439,7 @@ private:
             spawn_ = meetAt - f * (950 * T + 150); spawn_.z = RIDE; launch_ = f * 900;
             for (int i = 0; i < 8; i++) { ballLaunch_ = passTo(meetAt, 700, turn, T); if (std::fabs(meetAt.x - ballLaunch_.x * T) < 3800) break; }
         } else {
-            const float off = rnd(300, lerp(380, 800, t)); // from the wall
+            const float off = reset ? rnd(450, lerp(600, 900, t)) : rnd(300, lerp(380, 800, t)); // from the wall
             meetAt = {s * (WALL_X - off), y, 350 + up};
             const V3 dir = norm(V3{0, 800 * T, meetAt.z - 450}), roof{-s, 0, 0}, right = cross(roof, dir);
             spawn_ = {s * (WALL_X - RIDE), meetAt.y - 980 * T, 350};
@@ -499,7 +501,8 @@ private:
         } else {
             const ResetP p = resetP(l, ez());
             passT_ = p.T;
-            setupPass({rnd(-1300, 1300), rnd(-1400, 600), p.height + rnd(-50, 50)}, 250, rnd(680, 820), p.turn, p.T);
+            if (from != AIR) return setupTakeoff(p.turn);
+            setupPass({rnd(-1300, 1300), GOAL_Y - rnd(2600, 3300), p.height + rnd(-50, 50)}, 250, rnd(360, 440), p.turn, p.T, 1250, 650); // a slow ball that starts ahead of the car
         }
     }
 
@@ -744,9 +747,11 @@ private:
         if (drill == RESET) {
             const ResetP p = resetP(l, ez());
             const bool low = in.ball.z < 105.f;
+            if (gotReset) return tickResetFinish(in, low, dt, wall);
+            if (goalBound(in)) return finish(false, touches ? "NO RESET" : "NO TOUCH", true); // in without the reset
             if (!controlled) { // first the settle touch: a reset straight off the pass does not count
                 metric_ = 0;
-                if (!touches) return (low && liveT > .5f) || liveT >= p.T + 1.5f ? finish(false, "NO TOUCH", true) : false;
+                if (!touches) return (low && liveT > .5f) || liveT >= passT_ + 1.5f ? finish(false, "NO TOUCH", true) : false;
                 if (low) return finish(false, "BALL DROPPED", true);
                 const bool close = dist < p.keep;
                 const float h0 = holdT;
@@ -760,7 +765,12 @@ private:
             wheelsOff_ |= in.wheels < 3; // still riding on the settle touch is not a new reset
             const float a = dist < 450 ? std::max(0.f, dot(in.b.u * -1.f, norm(in.ball - in.pos))) : 0.f;
             align = a; metric_ = std::max(metric_, a);
-            if (in.wheels >= 3 && dist < 230.f && wheelsOff_) return finish(true, "FLIP RESET", true);
+            const bool surface = std::fabs(in.pos.x) > WALL_X - 60 || in.pos.y > GOAL_Y - 60 || in.pos.z > 1980; // wheels on the arena, not the ball
+            if (in.wheels >= 3 && dist < 230.f && wheelsOff_ && !surface) {
+                gotReset = true; controlTouches = touches; contactGap_ = 0; events |= EV_LOCK;
+                finishT_ = std::clamp(len(V3{in.ball.x, GOAL_Y - in.ball.y, 0}) / 900.f + 2.f, 3.f, 6.f);
+                return false;
+            }
             outT = dist > 750.f ? outT + dt : 0.f;
             if (outT > .6f) return finish(false, "BOUNCED AWAY", true);
             return low || sinceControl_ >= p.limit ? finish(false, "NO RESET", true) : false;
@@ -804,15 +814,35 @@ private:
         return false;
     }
 
+    // At the goal line and on its way in. Uses where the ball will be when it reaches the wall.
+    static bool goalBound(const Input& in) {
+        if (in.ball.y < GOAL_LINE) return false;
+        const float wallY = GOAL_Y - BALL_R, T = std::clamp((wallY - in.ball.y) / std::max(100.f, in.ballVel.y), 0.f, .4f);
+        return std::fabs(in.ball.x + in.ballVel.x * T) < GOAL_X - BALL_R && in.ball.z + in.ballVel.z * T - .5f * GRAVITY * T * T < GOAL_Z - BALL_R && (in.ballVel.y > 0 || in.ball.y > wallY - 5);
+    }
+
+    // The reset already passes the attempt; this is the chance to score with it.
+    bool tickResetFinish(const Input& in, bool low, float dt, bool wall) {
+        sinceReset_ += dt;
+        shot = touches > controlTouches;
+        if (goalBound(in)) {
+            char s[32]; std::snprintf(s, sizeof s, "RESET GOAL  %.0f KPH", len(in.ballVel) * .036f);
+            finish(true, s, true);
+            events |= EV_MILESTONE;
+            return true;
+        }
+        if (wall) { board = true; boardTouches = touches; } // a double tap still counts
+        const bool dead = low && in.ballVel.y < 300.f; // on the floor and not rolling in
+        return dead || sinceReset_ >= timeLimit() ? finish(true, "FLIP RESET", true) : false;
+    }
+
     bool tickScore(const Input& in, V3 before, float dist, float dt, bool wall) {
         const ScoreP p = scoreP(cur().level, ez());
         const bool low = in.ball.z < 105.f;
         shot = controlled && touches > controlTouches; // a new touch, not the end of the one that brought it under control
         if (in.ball.y >= GOAL_LINE) {
-            const float wallY = GOAL_Y - BALL_R, T = std::clamp((wallY - in.ball.y) / std::max(100.f, in.ballVel.y), 0.f, .4f); // where the ball is when it reaches the wall
-            const bool mouth = std::fabs(in.ball.x + in.ballVel.x * T) < GOAL_X - BALL_R && in.ball.z + in.ballVel.z * T - .5f * GRAVITY * T * T < GOAL_Z - BALL_R;
             if (!controlled && before.y < GOAL_LINE) return finish(false, touches ? "CONTROL IT FIRST" : "NO TOUCH", true);
-            if (mouth && controlled && (in.ballVel.y > 0 || in.ball.y > wallY - 5)) {
+            if (controlled && goalBound(in)) {
                 if (!shot && touches < 2) return finish(false, "NO FINISHING TOUCH", true);
                 char s[32]; std::snprintf(s, sizeof s, board && !doubleOn() ? "DOUBLE TAP  %.0f KPH" : "GOAL  %.0f KPH", len(in.ballVel) * .036f);
                 return finish(true, s, true);

@@ -225,7 +225,7 @@ private:
         }
         // Set during the whole countdown: a car that was just on its wheels gets its flip back a moment later.
         if (out.teleport || (acl::isBall(live.tr.drill) && live.tr.phase == acl::Trainer::READY)) {
-            const bool used = !acl::startsWithFlip(live.tr.drill, opts.flip || live.tr.from != acl::AIR); // takeoffs: the game runs its own jump and flip timer
+            const bool used = live.tr.from == acl::AIR && !acl::startsWithFlip(live.tr.drill, opts.flip); // takeoffs: the game runs its own jump and flip timer
             car.SetbJumped(used); car.SetbDoubleJumped(used);
         }
         if ((live.tr.events & acl::EV_GO) && live.tr.drill != flipLogged) { // once per drill, to check it in the console
@@ -258,4 +258,4 @@ private:
     }
 };
 
-BAKKESMOD_PLUGIN(AirControlLab, "Air Control Lab", "1.7.2", PLUGINTYPE_FREEPLAY)
+BAKKESMOD_PLUGIN(AirControlLab, "Air Control Lab", "1.7.3", PLUGINTYPE_FREEPLAY)
