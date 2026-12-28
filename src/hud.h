@@ -23,7 +23,7 @@ inline std::string goalText(const Trainer& t) {
     const int r = t.required();
     const std::string side = r < 0 ? "left" : "right";
     const std::string roll = r == 0 ? "No air roll. " : t.rollMode == SWITCH ? "Air roll " + side + " now, then switch when told. " : "Hold air roll " + side + " the whole time. ";
-    if (t.grounded() && t.drill == RESET) return t.from == WALL ? "Jump off the wall, get under the ball and put four wheels on it near its peak." : "Follow the ball up the side wall, take it off the wall and flip reset near its peak.";
+    if (t.grounded() && t.drill == RESET) return t.pop ? "Jump off the wall and touch it softly forward, then reset while it falls slowly and side flip." : t.from == WALL ? "Jump off the wall, get under the ball and put four wheels on it near its peak." : "Follow the ball up the side wall, take it off the wall and flip reset near its peak.";
     if (t.grounded()) return t.from == WALL ? "Drive up the wall, jump off and meet the ball in the air." : "Drive, jump and meet the ball in the air.";
     switch (t.drill) {
     case BURST: return std::string("Stay inside the circle. ") + (t.rollMode == LEFT ? "Roll left" : t.rollMode == RIGHT ? "Roll right" : "Roll") + " only when told, then let go and settle.";
@@ -36,11 +36,11 @@ inline std::string goalText(const Trainer& t) {
     case TOUCH: return "Hit the ball on the white spot to send it through the green ring.";
     case CATCH: return "Touch it softly toward the goal and stay close to it.";
     case CARRY: return "Air dribble toward the goal: stay under the ball and keep tapping it.";
-    default: return t.gotReset ? t.from == AIR && !t.popped ? "Side flip right away to pop it up, then score." : "You have your flip back. Put it in the goal." : t.controlled ? "Put all four wheels on the ball while it is slow." : "Pop reset: a small touch forward, then four wheels on the ball while it falls slowly.";
+    default: return t.gotReset ? t.pop && !t.popped ? "Side flip right away to pop it up, then score." : "You have your flip back. Put it in the goal." : t.controlled ? "Put all four wheels on the ball while it is slow." : "Pop reset: a small touch forward, then four wheels on the ball while it falls slowly.";
     }
 }
 
-inline std::string title(const Trainer& t) { if (t.drill == RESET) return t.from == AIR ? "Pop Reset" : t.from == WALL ? "Wall Reset" : "Mid Boost Reset"; return std::string(t.from == GROUND ? "Ground " : t.from == WALL ? "Wall " : "") + DRILL_UI[t.drill]; }
+inline std::string title(const Trainer& t) { if (t.drill == RESET) return t.pop ? "Pop Reset" : t.from == WALL ? "Wall Reset" : "Mid Boost Reset"; return std::string(t.from == GROUND ? "Ground " : t.from == WALL ? "Wall " : "") + DRILL_UI[t.drill]; }
 inline const char* RANK_UI[] = {"Not set", "Diamond", "Champion", "GC", "SSL"};
 inline const int RANK_ORDER[] = {DIAMOND, CHAMP, GC, SSL};
 inline const int TAKEOFF_UI[] = {CATCH, SCORE, RESET};
@@ -199,13 +199,13 @@ private:
                 if (!t.shot || t.doubleOn()) { ballOutline(C_GOOD, .9f, 3); line3(ball, {0, GOAL_Y, 250}, rgba(C_GOOD, .35f), 2); }
             } else {
                 goal(C_NONE, .45f, 2.5f);
-                const float keep = t.drill == RESET ? resetP(level, t.ez()).keep : t.drill == SCORE ? scoreP(level, t.ez()).keep : t.drill == CATCH ? catchP(level, t.ez()).keep : carryP(level, t.ez(), t.limited).keep, dist = len(ball - s.in.pos);
+                const float keep = t.drill == RESET ? 1e9f : t.drill == SCORE ? scoreP(level, t.ez()).keep : t.drill == CATCH ? catchP(level, t.ez()).keep : carryP(level, t.ez(), t.limited).keep, dist = len(ball - s.in.pos);
                 const bool live = t.phase == Trainer::LIVE && (t.drill == CARRY || t.touches);
                 const unsigned col = !live ? C_TEXT : dist < keep * .8f && t.onLine ? C_GOOD : dist < keep ? C_RIGHT : C_BAD;
                 const bool tight = t.drill == SCORE || t.drill == RESET;
                 if (tight) ballOutline(col, live ? .45f : .8f, 2.5f); else ring(ball, toCam, 112, col, .8f, 3.5f);
                 if (t.from != AIR && !t.touches && level < 4) { ring(t.meetAt, norm(s.cam.pos - t.meetAt), 150, C_GOOD, .8f, 3); ring(t.meetAt, norm(s.cam.pos - t.meetAt), 30, 0xFFFFFF, .8f, 2, 1, false); }
-                const float held = t.drill != CARRY ? std::min(1.f, t.holdT / (t.drill == RESET ? resetP(level, t.ez()).hold : t.drill == SCORE ? scoreP(level, t.ez()).hold : catchP(level, t.ez()).hold)) : std::min(1.f, t.liveT / carryP(level, t.ez(), t.limited).duration);
+                const float held = t.drill != CARRY ? std::min(1.f, t.holdT / (t.drill == RESET ? 1.f : t.drill == SCORE ? scoreP(level, t.ez()).hold : catchP(level, t.ez()).hold)) : std::min(1.f, t.liveT / carryP(level, t.ez(), t.limited).duration);
                 if (live && tight) ballOutline(C_GOOD, 1, 5, held); else if (live) ring(ball, toCam, 130, C_GOOD, 1, 6, held, false);
                 line3(s.in.pos, ball, rgba(col, .3f), 2);
                 if (t.drill != RESET) line3(ball, ball + toGoal(ball) * 420, rgba(t.onLine ? C_GOOD : C_RIGHT, .6f), 3); // which way the goal is
@@ -323,7 +323,7 @@ private:
         if (t.drill == AIM && t.holdT >= aimP(level, t.ez()).hold) text(cx, H * .30f, 44, sideColor(req), "KEEP ROLLING", 1, .5f);
         bar(cx - w / 2 + 22 * S, y + h - 16 * S, w - 44 * S, 6 * S, hover ? 1 - left : left, hover ? C_GOOD : left < .3f ? C_BAD : C_TEXT);
 
-        if (t.gotReset && t.from == AIR && !t.popped && t.clock() < .8f) text(cx, y + h + 50 * S, 34, C_GOOD, "SIDE FLIP", 1, .5f);
+        if (t.gotReset && t.pop && !t.popped && t.clock() < .8f) text(cx, y + h + 50 * S, 34, C_GOOD, "SIDE FLIP", 1, .5f);
         else if (t.gotReset && t.popped && t.clock() < 1.4f) text(cx, y + h + 50 * S, 34, C_GOOD, "POPPED IT", 1, .5f);
         else if ((t.drill == SCORE || t.gotReset) && t.phase == Trainer::LIVE && t.controlled && (!t.shot || t.doubleOn())) text(cx, y + h + 50 * S, 34, C_GOOD, t.doubleOn() ? "DOUBLE TAP" : "NOW SCORE", 1, .5f);
         if (t.drill == RESET && t.phase == Trainer::LIVE && t.controlled && !t.gotReset && !t.grounded()) text(cx, y + h + 50 * S, 34, C_GOOD, "NOW RESET", 1, .5f);

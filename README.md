@@ -42,7 +42,7 @@ Ball drills, roll however you like:
 - Reset: put all four wheels on the ball, then use the flip to score. The reset passes the attempt, the goal is a bonus. Three setups:
   - Wall: drive up the side wall, jump off and get the reset near the ball's peak
   - Mid boost: start at the side boost and follow the ball up the wall
-  - Pop: around midfield, take a small touch forward, get the reset while the ball falls slowly, then side flip right away to pop it up
+  - Pop: jump off the side wall around midfield, take a small touch forward, get the reset while the ball falls slowly, then side flip right away to pop it up
 - Score: control a pass toward the goal, then finish it in the real goal, straight in or as a double tap off the backboard; the setup changes every time
 - Recover: start falling and pointing the wrong way, get back to the ball
 
