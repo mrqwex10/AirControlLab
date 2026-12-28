@@ -39,11 +39,12 @@ inline Basis basisFrom(float p, float y, float r) {
 
 // Car drills are trained once per roll mode. Ball drills use the real ball and leave rolling to the player (ANY).
 // New drills go at the end: saved progress and acl_drill use these numbers.
-enum Drill { AIM, HOVER, GATES, TOUCH, CATCH, CARRY, RESET, SCORE, RECOVER, BURST, DRILLS };
+enum Drill { AIM, HOVER, GATES, TOUCH, CATCH, CARRY, RESET, SCORE, RECOVER, BURST, MATCH, DRILLS };
 enum Roll { LEFT, RIGHT, SWITCH, NOROLL, ANY, ROLLS };
 inline bool isBall(int d) { return d >= TOUCH && d <= RECOVER; }
+inline bool freeRoll(int d) { return isBall(d) || d == MATCH; } // no roll rule: one level, in the ANY slot
 inline bool isHold(int d) { return d == HOVER || d == BURST; }
-inline bool valid(int d, int r) { return isBall(d) == (r == ANY) && !(d == BURST && r == NOROLL); }
+inline bool valid(int d, int r) { return freeRoll(d) == (r == ANY) && !(d == BURST && r == NOROLL); }
 // Catch and Score can start in the air, driving on the ground, or driving up a side wall. Each has its own level.
 // Ball drills use only the ANY slot of the level table, so the takeoff levels live in the LEFT and RIGHT slots.
 enum Start { AIR, GROUND, WALL, MIXED };
@@ -53,7 +54,7 @@ inline const char* startName(int s) { static const char* n[] = {"FREE", "GROUND"
 constexpr float WALL_X = 4096.f, RIDE = 17.f; // side wall, and how high the car sits on its wheels
 // In a match the flip is gone about 1.5 s after the jump, so by the time you settle a ball you have none. Touch is quick enough to still have it.
 inline bool startsWithFlip(int d, bool always) { return d != RESET && (always || !isBall(d) || d == TOUCH); }
-inline const char* drillName(int d) { static const char* n[] = {"AIM", "HOVER", "GATES", "TOUCH", "CATCH", "CARRY", "RESET", "SCORE", "RECOVER", "BURST"}; return n[d]; }
+inline const char* drillName(int d) { static const char* n[] = {"AIM", "HOVER", "GATES", "TOUCH", "CATCH", "CARRY", "RESET", "SCORE", "RECOVER", "BURST", "MATCH"}; return n[d]; }
 inline const char* rollName(int r) { static const char* n[] = {"LEFT", "RIGHT", "SWITCH", "NO ROLL", "FREE"}; return n[r]; }
 
 struct Input {
@@ -123,6 +124,18 @@ inline bool goalward(V3 ball, V3 vel, float l) { const V3 v{vel.x, vel.y, 0}; re
 struct RecoverP { float limit, angle, fall, height; };
 inline RecoverP recoverP(float l, float e = 0) { float t = lt(l); return {lerp(6, 4.2f, t) + 2 * e, lerp(45, 140, t) * DEG, lerp(0, 150, t), lerp(1400, 1250, t)}; }
 
+// Match: a silhouette flies at the car; be turned exactly the same way when it arrives.
+struct MatchP { float tol, T, minAng, maxAng; bool simple; }; // simple: a single turn (only roll, only pitch or only yaw)
+inline MatchP matchP(float l, float e = 0) { float t = lt(l); return {(lerp(30, 12, t) + 8 * e) * DEG, lerp(4, 2.2f, t) + e, lerp(45, 100, t) * DEG, lerp(75, 175, t) * DEG, l < 3}; }
+inline V3 turned(V3 v, V3 axis, float a) { return v * std::cos(a) + cross(axis, v) * std::sin(a) + axis * (dot(axis, v) * (1 - std::cos(a))); }
+inline Basis turned(const Basis& b, V3 axis, float a) { return {turned(b.f, axis, a), turned(b.r, axis, a), turned(b.u, axis, a)}; }
+// The turn that takes one orientation to another: direction is the axis, length the angle.
+inline V3 turnBetween(const Basis& a, const Basis& b) {
+    const V3 s = cross(a.f, b.f) + cross(a.r, b.r) + cross(a.u, b.u);
+    const float ang = std::acos(std::clamp((dot(a.f, b.f) + dot(a.r, b.r) + dot(a.u, b.u) - 1) * .5f, -1.f, 1.f));
+    return len(s) > 1e-5f ? norm(s) * ang : ang > 1.f ? a.f * ang : V3{};
+}
+
 // Rank: Diamond and Champion get easier first levels, SSL skips ahead. The help is gone by level 4, so levels mean the same for everyone from there.
 enum Rank { NOT_SET, DIAMOND, CHAMP, GC, SSL, RANKS };
 inline float rankEase(int rank) { return rank == DIAMOND ? .6f : rank == CHAMP ? .3f : 0.f; }
@@ -181,6 +194,8 @@ public:
     int boardTouches = 0;
     bool doubleOn() const { return board && touches == boardTouches; } // waiting for the second tap
     bool onLine = true; // catch, carry, score: the ball is heading for the goal
+    Basis pose;          // match: how the silhouette is turned
+    float guideRoll = 0; // match: which way to roll
     float align = 0; // reset drill: how squarely the wheels face the ball, 0..1
 
     explicit Trainer(unsigned seed = std::random_device{}()) : rng_(seed) {}
@@ -197,13 +212,14 @@ public:
         if (coach) pickTask();
         begin(true);
     }
-    void select(int d, int r) { drill = d; rollMode = valid(d, r) ? r : isBall(d) ? ANY : LEFT; coach = false; prevReq_ = 99; waiting = false; begin(true); }
+    void select(int d, int r) { drill = d; rollMode = valid(d, r) ? r : freeRoll(d) ? ANY : LEFT; coach = false; prevReq_ = 99; waiting = false; begin(true); }
     void skipTask() { waiting = false; if (coach) pickTask(); begin(true); }
 
     // What the coach may pick. Anything can be chosen by hand.
     bool unlocked(int d, int r) const {
         if (rank == DIAMOND) { // basics before air roll; whatever this allows still has to pass the usual steps
             if (d == HOVER && r == NOROLL) return true;
+            if (d == MATCH && r == ANY) return skill[AIM][NOROLL].level >= 2.f;
             if (!isBall(d) && (r == LEFT || r == RIGHT) && skill[AIM][NOROLL].level < 2.f) return false;
             if (!isBall(d) && r == SWITCH && (skill[AIM][LEFT].level < 3.f || skill[AIM][RIGHT].level < 3.f)) return false;
             if (d == RESET && skill[CARRY][ANY].level < 2.5f) return false; // flip resets come last
@@ -216,13 +232,14 @@ public:
         if (d == BURST) return r != SWITCH || (skill[BURST][LEFT].level >= 3.f && skill[BURST][RIGHT].level >= 3.f);
         // Hovering while rolling comes after Burst, unless it is already going well.
         if (d == HOVER && r != NOROLL && skill[HOVER][r].level < 2.f && skill[BURST][r].level < 3.f) return false;
-        return d == AIM || isBall(d) || skill[d - 1][r].level >= 3.f;
+        return d == AIM || freeRoll(d) || skill[d - 1][r].level >= 3.f;
     }
     bool grounded() const { return from != AIR && !airborne; } // still driving
     bool hasGuide() const { return !grounded() && (drill != TOUCH || !touches) && !controlled; } // the finish is the player's own choice
     bool countsUp() const { return isHold(drill) || drill == CARRY; }
     HoverP holdP() const { const float l = skill[drill][rollMode].level; return drill == BURST ? burstHold(l, ez()) : hoverP(l, ez()); }
     float passT() const { return passT_; } // when the ball reaches the meeting point
+    V3 posePos() const { return spawn_ + poseFrom_ * std::clamp(1 - liveT / matchP(cur().level, ez()).T, 0.f, 1.f); } // where the silhouette is now
     float ez() const { return rankEase(rank) * std::clamp((4.f - cur().level) / 3.f, 0.f, 1.f); }
     int slot() const { return drill == RESET ? rollMode : from == GROUND ? LEFT : from == WALL ? RIGHT : rollMode; }
     Skill& cur() { return skill[drill][slot()]; }
@@ -253,6 +270,7 @@ public:
         case CARRY: return carryP(l, ez()).duration;
         case SCORE: return controlled ? scoreP(l, ez()).finish + extra_ + (board ? 2.f : 0.f) : passT_ + 1.5f;
         case RECOVER: return recoverP(l, ez()).limit;
+        case MATCH: return matchP(l, ez()).T;
         default: return gotReset ? finishT_ + (board ? 2.f : 0.f) : controlled ? resetP(l, ez()).limit : passT_ + 1.5f;
         }
     }
@@ -281,7 +299,7 @@ public:
         out.setBall = true;
         out.ball = isBall(drill) ? ball_ : ballSpot();
 
-        if (drill == AIM || phase == READY) { out.pin = true; out.pos = spawn_; }
+        if (drill == AIM || drill == MATCH || phase == READY) { out.pin = true; out.pos = spawn_; }
         const bool touch = std::hypot(in.yaw, in.pitch) > .2f || std::fabs(in.roll) > .2f || in.active;
         if (phase == READY) {
             if (drill == RECOVER || from != AIR) { out.teleport = true; out.yaw = spawnYaw_; out.pitch = spawnPitch_; out.roll = spawnRoll_; } // no turning before the start
@@ -308,21 +326,21 @@ public:
             prevPos_ = in.pos;
             return done;
         }
-        bool done = drill == AIM ? tickAim(dt) : isHold(drill) ? tickHover(in, dt) : tickGates(in);
+        bool done = drill == AIM ? tickAim(dt) : drill == MATCH ? tickMatch(in, dt) : isHold(drill) ? tickHover(in, dt) : tickGates(in);
         prevPos_ = in.pos;
         return done;
     }
 
     void save(std::ostream& o) const {
-        o << "acl4 " << bestCombo << '\n';
+        o << "acl5 " << bestCombo << '\n';
         for (auto& d : skill) for (auto& s : d) o << s.level << ' ' << s.trials << ' ' << s.wins << '\n';
     }
     bool load(std::istream& i) {
         std::string tag; i >> tag;
         int best = 0;
         const bool old = tag == "acl2"; // before the ball drills: 3 drills, 4 roll modes
-        const int drills = old ? 3 : tag == "acl3" ? 7 : int(DRILLS);
-        if ((!old && tag != "acl3" && tag != "acl4") || !(i >> best)) return false;
+        const int drills = old ? 3 : tag == "acl3" ? 7 : tag == "acl4" ? 10 : int(DRILLS);
+        if ((!old && tag != "acl3" && tag != "acl4" && tag != "acl5") || !(i >> best)) return false;
         Skill tmp[DRILLS][ROLLS];
         for (int d = 0; d < drills; d++) for (int r = 0; r < (old ? 4 : int(ROLLS)); r++) {
             Skill& s = tmp[d][r];
@@ -343,6 +361,9 @@ private:
     float grace_ = 0, rollGood_ = 0, rollTotal_ = 0, stickGood_ = 0, stickTotal_ = 0, path_ = 0, startAng_ = 0;
     V3 nose_{0, 1, 0}, carPos_;
     bool wheelsOff_ = false; // reset: the wheels left the ball after the settle
+    Basis at_{{0, 1, 0}, {-1, 0, 0}, {0, 0, 1}}; // match: how the car is turned
+    V3 spin_, poseFrom_;
+    float bestErr_ = PI; bool on_ = false; // match: closest in the last moment, and lined up now
     float beatGap_ = 0, prevSide_ = 0;
     V3 ball_, drift_, launch_, ballLaunch_, expectVel_, prevBall_; // ball drills
     float contactGap_ = 1, sinceTouch_ = 0, hitSpeed_ = 0, metric_ = -1, sinceControl_ = 0, extra_ = 0, passT_ = 2, sinceReset_ = 0, finishT_ = 4, airT_ = 0;
@@ -393,10 +414,12 @@ private:
             if (isBall(drill)) setupBall();
             needTeleport_ = true;
             nose_ = prevF_ = basisFrom(spawnPitch_, spawnYaw_, spawnRoll_).f;
-            noseVel_ = {};
+            at_ = basisFrom(spawnPitch_, spawnYaw_, spawnRoll_);
+            noseVel_ = spin_ = {};
             center = spawn_;
         }
         if (drill == AIM) newAim();
+        if (drill == MATCH) newMatch();
         if (drill == GATES && teleport) { gate = makeGate(spawn_, {0, 1, 0}); next = makeGate(gate.pos, gate.n); }
     }
 
@@ -518,6 +541,17 @@ private:
         startAng_ = angleBetween(aimDir, nose_);
     }
 
+    // Turned away from how the car is now, so every one needs a real move. It comes in from the ball side, left or right of the car, where nothing on the screen covers it.
+    void newMatch() {
+        const MatchP p = matchP(cur().level, ez());
+        V3 axis;
+        do axis = {rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)}; while (len(axis) > 1 || len(axis) < .1f);
+        if (p.simple) { const int k = int(rnd(0, 2.999f)); axis = (k == 0 ? at_.f : k == 1 ? at_.r : at_.u) * (rnd(0, 1) < .5f ? -1.f : 1.f); }
+        pose = turned(at_, norm(axis), rnd(p.minAng, p.maxAng));
+        poseFrom_ = {(rnd(0, 1) < .5f ? -1.f : 1.f) * rnd(250, 330), rnd(330, 430), rnd(50, 130)};
+        bestErr_ = PI; on_ = false;
+    }
+
     Gate makeGate(V3 at, V3 dir) {
         GateP p = gateP(cur().level, ez());
         float base = std::atan2(dir.y, dir.x), spread = p.turn;
@@ -545,6 +579,8 @@ private:
         if (dt <= 0) return;
         float a = 1.f - std::exp(-dt / .03f);
         noseVel_ = noseVel_ + ((nose_ - prevF_) * (1.f / dt) - noseVel_) * a;
+        spin_ = spin_ + (turnBetween(at_, in.b) * (1.f / dt) - spin_) * a;
+        at_ = in.b;
         if (phase == LIVE) path_ += angleBetween(nose_, prevF_);
         prevF_ = nose_;
     }
@@ -611,6 +647,18 @@ public:
 
 private:
     void updateGuide(const Input& in) {
+        if (drill == MATCH) { // shortest turn onto the silhouette, braking before it gets there
+            const V3 e = turnBetween(in.b, pose);
+            errDeg = len(e) / DEG; aimDir = pose.f;
+            auto push = [&](V3 axis, float accel) {
+                const float x = dot(e, axis), want = std::min(5.f * std::fabs(x), std::sqrt(accel * std::fabs(x)));
+                return std::clamp((x < 0 ? -want : want) - dot(spin_, axis), -1.f, 1.f);
+            };
+            guidePitch = push(in.b.r * -1.f, 12); guideYaw = push(in.b.u, 9); guideRoll = push(in.b.f * -1.f, 30);
+            const float g = std::hypot(guideYaw, guidePitch);
+            if (g > 1) { guideYaw /= g; guidePitch /= g; }
+            return;
+        }
         V3 want = drill == AIM ? aimDir : norm(wantedAccel(in));
         if (drill != AIM) aimDir = want;
         float ang = angleBetween(want, in.b.f);
@@ -659,6 +707,7 @@ private:
                      drill == AIM && startAng_ > 0 ? path_ / startAng_ : -1.f, metric_, note};
         lastAge = 0;
         if (drill == AIM) { fxPos = carPos_ + aimDir * AIM_DIST; fxN = aimDir; fxR = AIM_DIST * std::tan(aimP(s.level, ez()).tol); }
+        if (drill == MATCH) { fxPos = spawn_; fxN = {0, 1, 0}; fxR = 130; }
         if (isHold(drill)) { fxPos = center; fxN = {0, 0, 1}; fxR = holdP().radius; }
         if (drill == GATES) { fxPos = gate.pos; fxN = gate.n; fxR = gateP(s.level, ez()).radius; }
         if (isBall(drill)) { fxPos = ballAt; fxN = {0, 1, 0}; fxR = 110; }
@@ -695,6 +744,24 @@ private:
         }
         if (liveT >= p.limit) return finish(false, rollShare() < ROLL_NEEDED ? "ROLL RULE BROKEN" : "TOO SLOW", false);
         return false;
+    }
+
+    bool tickMatch(const Input& in, float dt) {
+        const MatchP p = matchP(cur().level, ez());
+        const float left = p.T - liveT, err = errDeg * DEG;
+        for (float w : {.9f, .6f, .3f}) if (left <= w && left + dt > w) events |= EV_COUNT; // three ticks, then it is here
+        const bool on = err < p.tol;
+        if (on && !on_) events |= EV_LOCK;
+        on_ = on;
+        if (left < .1f) bestErr_ = std::min(bestErr_, err); // the last moment counts, not one exact tick
+        if (left > 0) return false;
+        metric_ = 1 - bestErr_ / PI;
+        // On a miss, name the part that was further off: where the nose points, or the roll around it.
+        const float nose = angleBetween(in.b.f, pose.f);
+        char s[40];
+        if (bestErr_ < p.tol) { std::snprintf(s, sizeof s, bestErr_ < 6 * DEG ? "PERFECT MATCH" : "MATCHED"); return finish(true, s, false); }
+        std::snprintf(s, sizeof s, nose > .7f * err ? "NOSE OFF BY %.0f" : "ROLL OFF BY %.0f", (nose > .7f * err ? nose : err) / DEG);
+        return finish(false, s, false);
     }
 
     bool tickBall(const Input& in, Output& out, float dt) {

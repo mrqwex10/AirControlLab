@@ -15,8 +15,8 @@ inline ImU32 rgba(unsigned rgb, float a = 1) { return IM_COL32(rgb >> 16 & 255, 
 constexpr unsigned C_LEFT = 0x38D0FF, C_RIGHT = 0xFF9838, C_NONE = 0xC9D4E5, C_GOOD = 0x43E6A0, C_BAD = 0xFF5468, C_INK = 0x0A0E15, C_TEXT = 0xF3F6FB, C_DIM = 0x93A1B5;
 inline unsigned sideColor(int req) { return req < 0 ? C_LEFT : req > 0 ? C_RIGHT : C_NONE; }
 inline std::string fmt(const char* f, double a = 0, double b = 0) { char s[96]; snprintf(s, sizeof s, f, a, b); return s; }
-inline const char* DRILL_UI[] = {"Aim", "Hover", "Gates", "Touch", "Catch", "Carry", "Reset", "Score", "Recover", "Burst"};
-inline const int CAR_UI[] = {AIM, BURST, HOVER, GATES}, BALL_UI[] = {TOUCH, CATCH, CARRY, RESET, SCORE, RECOVER}; // display order
+inline const char* DRILL_UI[] = {"Aim", "Hover", "Gates", "Touch", "Catch", "Carry", "Reset", "Score", "Recover", "Burst", "Match"};
+inline const int CAR_UI[] = {AIM, BURST, HOVER, GATES, MATCH}, BALL_UI[] = {TOUCH, CATCH, CARRY, RESET, SCORE, RECOVER}; // display order
 inline const char* ROLL_UI[] = {"Left", "Right", "Switch", "No roll"};
 // One line telling the player what to do.
 inline std::string goalText(const Trainer& t) {
@@ -28,6 +28,7 @@ inline std::string goalText(const Trainer& t) {
     case BURST: return std::string("Stay inside the circle. ") + (t.rollMode == LEFT ? "Roll left" : t.rollMode == RIGHT ? "Roll right" : "Roll") + " only when told, then let go and settle.";
     case SCORE: return t.controlled ? t.doubleOn() ? "Off the backboard: hit it in." : "Now hit it into the goal. A double tap off the backboard counts too." : "Touch it softly toward the goal, stay close, then score.";
     case RECOVER: return "You are falling the wrong way. Turn, boost and touch the ball.";
+    case MATCH: return "Turn your car the same way as the silhouette before it reaches you. Roll any way you like.";
     case AIM: return roll + "Steer with the stick to put the white dot in the ring.";
     case HOVER: return roll + "Steer and boost to stay inside the circle.";
     case GATES: return roll + "Steer and boost through each ring.";
@@ -155,6 +156,12 @@ private:
                     d->AddCircleFilled({p.x + (q.x - p.x) * k, p.y + (q.y - p.y) * k}, 2 * S, rgba(0xFFFFFF, .45f), 8);
                 }
             }
+        } else if (t.drill == MATCH) {
+            const MatchP p = matchP(level, t.ez());
+            const float err = t.errDeg * DEG, k = std::clamp(t.liveT / p.T, 0.f, 1.f);
+            const V3 at = t.posePos();
+            line3(at, car, rgba(0xFFFFFF, .3f * (1 - k)), 2);
+            silhouette(at, t.pose, err < p.tol ? C_GOOD : err < p.tol * 2.2f ? C_RIGHT : C_TEXT, lerp(.8f, .1f, k * k)); // clears as it arrives, so your car stays visible
         } else if (isHold(t.drill)) {
             const float R = t.holdP().radius;
             unsigned col = t.outT > 0 ? C_BAD : sideColor(req);
@@ -210,6 +217,57 @@ private:
         }
     }
 
+    // A simple solid car as big as the real one. White headlights, red tail and dark wheels show which way round it is.
+    void silhouette(V3 at, const Basis& b, unsigned col, float fill) {
+        auto w = [&](V3 p) { return at + b.f * p.x + b.r * p.y + b.u * p.z; };
+        auto face = [&](std::initializer_list<V3> pts, V3 inside, unsigned c, float a, float edge) {
+            ImVec2 q[16]; int n = 0; V3 mid;
+            for (V3 p : pts) { p = w(p); mid = mid + p * (1.f / pts.size()); if (!project(p, q[n++])) return false; }
+            const V3 v[3] = {w(pts.begin()[0]), w(pts.begin()[1]), w(pts.begin()[2])};
+            V3 nrm = norm(cross(v[1] - v[0], v[2] - v[1]));
+            if (dot(nrm, mid - w(inside)) < 0) nrm = nrm * -1.f;
+            if (dot(nrm, s.cam.pos - mid) <= 0) return false;
+            float area = 0;
+            for (int i = 0; i < n; i++) { const ImVec2 &e = q[i], &f = q[(i + 1) % n]; area += e.x * f.y - f.x * e.y; }
+            if (area < 0) std::reverse(q, q + n); // ImGui fills clockwise shapes
+            const float light = .62f + .38f * std::max(0.f, dot(nrm, norm(V3{-.3f, -.5f, .8f})));
+            const unsigned lit = unsigned((c >> 16 & 255) * light) << 16 | unsigned((c >> 8 & 255) * light) << 8 | unsigned((c & 255) * light);
+            d->AddConvexPolyFilled(q, n, rgba(lit, a));
+            if (edge > 0) d->AddPolyline(q, n, rgba(col, edge), true, 2.5f * S);
+            return true;
+        };
+        const V3 bi{0, 0, 12}, ci{-12, 0, 28};
+        const V3 A{72, -38, 2}, B{72, 38, 2}, C{72, 38, 16}, D{72, -38, 16}, E{-45, -42, 2}, F{-45, 42, 2}, G{-45, 42, 27}, I{-45, -42, 27}, J{24, -42, 24}, K{24, 42, 24}; // body
+        const V3 c0{24, -34, 24}, c1{24, 34, 24}, c2{-42, 34, 26}, c3{-42, -34, 26}, r0{0, -26, 41}, r1{0, 26, 41}, r2{-34, 26, 41}, r3{-34, -26, 41}; // cabin
+        auto body = [&] {
+            face({E, F, B, A}, bi, 0x3A4454, fill, .9f);
+            face({A, B, C, D}, bi, col, fill, .9f);
+            face({E, F, G, I}, bi, col, fill, .9f);
+            face({A, E, I, J, D}, bi, col, fill, .9f); face({B, F, G, K, C}, bi, col, fill, .9f);
+            face({D, C, K, J}, bi, col, fill, .9f); face({J, K, G, I}, bi, col, fill, .9f);
+            const float mark = std::max(fill, .55f);
+            for (float m : {-1.f, 1.f}) {
+                face({{72.5f, m * 16, 6}, {72.5f, m * 35, 6}, {72.5f, m * 35, 14}, {72.5f, m * 16, 14}}, bi, 0xFFFFFF, 1, 0);
+                face({{-45.5f, m * 12, 14}, {-45.5f, m * 39, 14}, {-45.5f, m * 39, 23}, {-45.5f, m * 12, 23}}, bi, 0xFF2B44, 1, 0);
+            }
+            for (float x : {48.f, -28.f}) for (float m : {-43.f, 43.f}) { // wheels
+                V3 o[12]; for (int i = 0; i < 12; i++) o[i] = {x + std::cos(i * PI / 6) * 15, m, 1 + std::sin(i * PI / 6) * 15};
+                face({o[0], o[1], o[2], o[3], o[4], o[5], o[6], o[7], o[8], o[9], o[10], o[11]}, bi, 0x141A24, mark, .7f);
+            }
+        };
+        auto cabin = [&] {
+            face({c0, c1, r1, r0}, ci, 0x16202E, fill, .9f); // windscreen
+            face({c2, c3, r3, r2}, ci, 0x16202E, fill, .9f);
+            face({c0, c3, r3, r0}, ci, 0x16202E, fill, .9f); face({c1, c2, r2, r1}, ci, 0x16202E, fill, .9f);
+            face({r0, r1, r2, r3}, ci, col, fill, .9f);
+        };
+        if (dot(s.cam.pos - w({0, 0, 25}), b.u) > 0) { body(); cabin(); } else { cabin(); body(); }
+        // Which way it points.
+        const V3 tip = w({150, 0, 12});
+        line3(w({76, 0, 12}), tip, rgba(col, .95f), 4);
+        for (float m : {-1.f, 1.f}) { line3(tip, w({126, m * 16, 12}), rgba(col, .95f), 4); line3(tip, w({126, 0, 12 + m * 16}), rgba(col, .95f), 4); }
+    }
+
     void goal(unsigned col, float a, float w) {
         const V3 p[4] = {{-GOAL_X, GOAL_Y, 0}, {-GOAL_X, GOAL_Y, GOAL_Z}, {GOAL_X, GOAL_Y, GOAL_Z}, {GOAL_X, GOAL_Y, 0}};
         for (int i = 0; i < 4; i++) { line3(p[i], p[(i + 1) % 4], rgba(col, a * .2f), w * 3); line3(p[i], p[(i + 1) % 4], rgba(col, a), w); }
@@ -240,7 +298,7 @@ private:
     void header(float level, int req) {
         const unsigned col = sideColor(req);
         const Skill& sk = t.cur();
-        const bool ball = isBall(t.drill);
+        const bool ball = freeRoll(t.drill);
         const float cx = W / 2, y = 78 * S, w = 400 * S, h = 74 * S;
         d->AddRectFilled({cx - w / 2, y}, {cx + w / 2, y + h}, rgba(C_INK, .82f), 12 * S);
         d->AddRect({cx - w / 2, y}, {cx + w / 2, y + h}, rgba(col, t.rollOk ? .95f : .35f), 12 * S, 15, (t.rollOk ? 3 : 1.5f) * S);
@@ -291,9 +349,10 @@ private:
         const Trial& l = t.last;
         const bool any = t.sessionTrials > 0;
         const char* own[] = {"On target", "Control", "Carried", "Wheels lined up", "Control", "Time left"};
-        if (isBall(t.drill)) metric(in, y + 78 * S, iw, own[t.drill - TOUCH], any && l.drill == t.drill ? l.metric : -1);
+        if (t.drill == MATCH) metric(in, y + 78 * S, iw, "How close", any && l.drill == MATCH ? l.metric : -1);
+        else if (isBall(t.drill)) metric(in, y + 78 * S, iw, own[t.drill - TOUCH], any && l.drill == t.drill ? l.metric : -1);
         else metric(in, y + 78 * S, iw, "Stick accuracy", any ? l.stickAcc : -1);
-        metric(in, y + 118 * S, iw, isBall(t.drill) ? "Air roll used" : "Roll held", any && isBall(l.drill) == isBall(t.drill) ? l.rollPct : -1);
+        metric(in, y + 118 * S, iw, freeRoll(t.drill) ? "Air roll used" : "Roll held", any && freeRoll(l.drill) == freeRoll(t.drill) ? l.rollPct : -1);
         text(in, y + 166 * S, 19, C_DIM, "Last");
         text(in + 44 * S, y + 166 * S, 19, C_TEXT, any ? fmt("%.1f s", l.time) : "-");
         text(x + w - 22 * S, y + 166 * S, 19, C_TEXT, any ? fmt("%.0f of %.0f", t.sessionWins, t.sessionTrials) : "-", 1, 1);
@@ -305,14 +364,15 @@ private:
     }
 
     void grid() {
-        const float x = 32 * S, y = 456 * S, w = 330 * S, h = 368 * S, cw = 60 * S, ch = 26 * S, rh = 31 * S, x0 = x + 78 * S, y0 = y + 38 * S;
+        const float x = 32 * S, y = 456 * S, w = 330 * S, h = 399 * S, cw = 60 * S, ch = 26 * S, rh = 31 * S, x0 = x + 78 * S, y0 = y + 38 * S;
         d->AddRectFilled({x, y}, {x + w, y + h}, rgba(C_INK, .72f), 10 * S);
         for (int r = 0; r < 4; r++) text(x0 + r * cw + cw / 2 - 2 * S, y + 11 * S, 16, C_DIM, r == NOROLL ? "None" : ROLL_UI[r], 1, .5f);
-        for (int k = 0; k < 4; k++) {
+        cell(d, x0, y0 + 4 * rh, 4 * cw - 5 * S, ch, MATCH, ANY);
+        for (int k = 0; k < 5; k++) {
             text(x + 20 * S, y0 + k * rh + 5 * S, 17, C_DIM, DRILL_UI[CAR_UI[k]]);
             for (int r = 0; r < 4; r++) if (valid(CAR_UI[k], r)) cell(d, x0 + r * cw, y0 + k * rh, cw - 5 * S, ch, CAR_UI[k], r);
         }
-        const float y1 = y0 + 4 * rh + 2 * S, bw = 80 * S;
+        const float y1 = y0 + 5 * rh + 2 * S, bw = 80 * S;
         text(x + 20 * S, y1 + 25 * S, 17, C_DIM, "Ball");
         for (int i = 0; i < 6; i++) {
             const float bx = x0 + i % 3 * bw, by = y1 + i / 3 * 52 * S;
@@ -374,6 +434,14 @@ private:
                 d->AddCircleFilled(q, 11 * S, rgba(C_INK, .8f), 24); d->AddCircleFilled(q, 8 * S, rgba(good ? C_GOOD : C_TEXT), 24);
             }
         }
+        if (t.drill == MATCH && g > .01f && std::fabs(t.guideRoll) > .3f) { // which way to air roll
+            const float rr = R * .86f, top = -PI / 2, dir = t.guideRoll > 0 ? 1.f : -1.f, e = top + dir * PI * .22f, al = g * std::min(1.f, std::fabs(t.guideRoll));
+            d->PathArcTo(c, rr, std::min(top, e), std::max(top, e), 24); d->PathStroke(rgba(C_LEFT, al), false, 6 * S);
+            auto at = [&](float r, float along) { return ImVec2(c.x + std::cos(e) * r - std::sin(e) * along * dir, c.y + std::sin(e) * r + std::cos(e) * along * dir); };
+            const ImVec2 tri[3] = {at(rr, 24 * S), at(rr - 15 * S, 0), at(rr + 15 * S, 0)};
+            d->AddTriangleFilled(tri[0], dir > 0 ? tri[1] : tri[2], dir > 0 ? tri[2] : tri[1], rgba(C_LEFT, al));
+            if (level < 2.5f) text(c.x - dir * 34 * S, c.y - rr - 10 * S, 18, C_LEFT, "ROLL", al, .5f);
+        }
         if (req && !t.waiting) { // roll input: fills towards the side being held, red when it breaks the rule
             const float rr = R * .86f, top = -PI / 2, e = top + s.in.roll * PI * .3f;
             d->PathArcTo(c, rr, top - PI * .3f, top + PI * .3f, 32); d->PathStroke(rgba(0xFFFFFF, .12f), false, 5 * S);
@@ -431,12 +499,12 @@ inline void settingsPage(const Snapshot& s, Opts& o, ImFont* big, const std::fun
     } else {
         static const unsigned rc[] = {C_LEFT, C_RIGHT, C_GOOD, C_NONE};
         TextColored(col(C_DIM), "Car");
-        choice("car", DRILL_UI, 4, o.drill, "acl_drill", nullptr, CAR_UI);
+        choice("car", DRILL_UI, 5, o.drill, "acl_drill", nullptr, CAR_UI);
         TextColored(col(C_DIM), "Ball");
         choice("ball", DRILL_UI, 6, o.drill, "acl_drill", nullptr, BALL_UI);
-        if (!isBall(o.drill)) TextColored(col(C_DIM), "Air roll");
-        if (!isBall(o.drill)) choice("roll", ROLL_UI, o.drill == BURST ? 3 : 4, o.roll, "acl_roll", rc);
-        else TextColored(col(C_DIM), "Roll any way you like in ball drills.");
+        if (!freeRoll(o.drill)) TextColored(col(C_DIM), "Air roll");
+        if (!freeRoll(o.drill)) choice("roll", ROLL_UI, o.drill == BURST ? 3 : 4, o.roll, "acl_roll", rc);
+        else TextColored(col(C_DIM), "Roll any way you like in this drill.");
         if (hasStarts(o.drill)) {
             static const char* from[] = {"Air", "Ground", "Wall", "Mixed"};
             TextColored(col(C_DIM), "Start from");
@@ -488,7 +556,14 @@ inline void settingsPage(const Snapshot& s, Opts& o, ImFont* big, const std::fun
             dl->AddText({x + 8, y + 8}, rgba(open ? C_TEXT : C_DIM), open || sk.trials ? fmt("%.1f", sk.level).c_str() : "Locked");
         }
     }
-    const float by = p.y + 24 + 4 * (ch + 5) + 8;
+    {
+        const float y = p.y + 24 + 4 * (ch + 5), lv = s.tr.skill[MATCH][ANY].level;
+        const bool open = s.tr.unlocked(MATCH, ANY) || s.tr.skill[MATCH][ANY].trials;
+        dl->AddText({p.x, y + 8}, rgba(C_DIM), DRILL_UI[MATCH]);
+        dl->AddRectFilled({p.x + 70, y}, {p.x + 70 + 4 * cw - 6, y + ch}, open ? rgba(C_GOOD, .10f + .55f * lt(lv)) : rgba(0xFFFFFF, .04f), 5);
+        dl->AddText({p.x + 78, y + 8}, rgba(open ? C_TEXT : C_DIM), open ? fmt("%.1f", lv).c_str() : "Locked");
+    }
+    const float by = p.y + 24 + 5 * (ch + 5) + 8;
     dl->AddText({p.x, by + 32}, rgba(C_DIM), "Ball");
     for (int i = 0; i < 6; i++) {
         const float lv = s.tr.skill[BALL_UI[i]][ANY].level, x = p.x + 70 + i % 4 * cw, y = by + i / 4 * 62;

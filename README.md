@@ -28,11 +28,12 @@ This is an early version. Bug reports and "this drill feels wrong" are both welc
 
 ## Drills
 
-Car drills, trained per roll mode (left, right, switch, no roll):
+Car drills, trained per roll mode (left, right, switch, no roll), except Match:
 - Aim: point the nose into the ring while rolling
 - Burst: hold position, rolling only in short bursts; the rests shrink until it becomes Hover
 - Hover: hold position while rolling
 - Gates: fly through rings while rolling
+- Match: a silhouette of a car flies at you; be turned exactly the same way when it arrives. Roll any way you like. It starts with single turns and gets faster, stricter and more twisted
 
 Ball drills, roll however you like:
 - Touch: hit the ball on the white spot to send it through a ring

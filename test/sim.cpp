@@ -91,7 +91,7 @@ Res run(int d, int r, float level, Pilot who, int trials, unsigned seed, int ran
         p = tr.guidePitch * s; y = tr.guideYaw * s;
         if (lag > 0) { past.push_back({p, y}); const size_t k = size_t(lag * 120); p = past.size() > k ? past[past.size() - 1 - k][0] : 0; y = past.size() > k ? past[past.size() - 1 - k][1] : 0; }
         V3 want = tr.wantedAccel(in);
-        ro = who == IDLE ? 0.f : (who == IGNORES_ROLL ? 1.f : (float)tr.required());
+        ro = who == IDLE ? 0.f : d == MATCH ? tr.guideRoll * s : (who == IGNORES_ROLL ? 1.f : (float)tr.required());
         if (tr.liveT < .02f) on = tot = 0;
         if (who == GOOD && d == GATES && tr.errDeg > 30 && tot > .3f && on / tot > .78f) ro = 0;
         tot += 1 / 120.f; if (ro != 0) on += 1 / 120.f;
@@ -157,9 +157,9 @@ int main() {
     printf("stick accuracy: good %.0f%%, reversed %.0f%%\n", 100 * g.acc / std::max(1, g.accN), 100 * w.acc / std::max(1, w.accN));
     check(g.acc / g.accN > .95f, "good stick scores high"); check(w.acc / std::max(1, w.accN) < .1f && w.win < 4, "reversed stick scores low and loses");
     for (int d : {AIM, HOVER, GATES, BURST}) check(run(d, LEFT, 2, IGNORES_ROLL, 20, 5).win == 0, "rolling right never passes a LEFT drill");
-    for (int d = 0; d < DRILLS; d++) check(run(d, isBall(d) ? ANY : d == BURST ? LEFT : NOROLL, 4, IDLE, 20, 5).win <= 6, "doing nothing does not pass");
+    for (int d = 0; d < DRILLS; d++) check(run(d, freeRoll(d) ? ANY : d == BURST ? LEFT : NOROLL, 4, IDLE, 20, 5).win <= 6, "doing nothing does not pass");
     for (int d = 0; d < DRILLS; d++) { // idle time is not scored, and play resumes on the first touch
-        const int r = isBall(d) ? ANY : LEFT; Trainer tr(5); tr.skill[d][r].level = 4; tr.select(d, r); Car c; Ball ball; int scored = 0;
+        const int r = freeRoll(d) ? ANY : LEFT; Trainer tr(5); tr.skill[d][r].level = 4; tr.select(d, r); Car c; Ball ball; int scored = 0;
         for (int i = 0; i < 120 * 60; i++) {
             Input in{c.pos, c.vel, c.b, 0, 0, 0, c.pos.z < 20, 1 / 120.f, ball.pos, ball.vel}; Output o; scored += tr.tick(in, o);
             apply(o, c, ball); c.step(0, 0, 0, false, 1 / 120.f); if (isBall(d)) ball.step(c, 1 / 120.f);
@@ -183,6 +183,25 @@ int main() {
         Trainer h(5); h.select(HOVER, SWITCH); h.skill[HOVER][SWITCH].level = 4; h.start(); h.select(HOVER, SWITCH); int soon = 0, dir = 0;
         for (int i = 0; i < 120 * 8; i++) { Input in; in.pos = {0, 0, 1000}; in.b = basisFrom(1, 0, 0); Output o; if (h.tick(in, o)) break; soon += !!(h.events & EV_SWITCH_SOON); dir += !!(h.events & (EV_LEFT | EV_RIGHT)); }
         printf("hover switch: %d warnings, %d direction cues\n", soon, dir); check(soon == 4 && dir == 3, "two warnings before each switch");
+    }
+
+    { // Match
+        const Basis a = basisFrom(.4f, 1.1f, -2.f), b = basisFrom(-.7f, -2.f, .8f); const V3 t = turnBetween(a, b); const Basis c = turned(a, norm(t), len(t));
+        check(len(c.f - b.f) + len(c.r - b.r) + len(c.u - b.u) < .01f, "match: the measured turn takes one orientation onto the other");
+        check(run(MATCH, ANY, 2, WRONGWAY, 60, 5).win < 6, "match: turning the wrong way fails");
+        bool angles = true, simple = true, seen = true, real = true; float reach = 0;
+        for (int l = 1; l <= 10; l++) { Trainer v(4); v.skill[MATCH][ANY].level = float(l); v.select(MATCH, ANY); const MatchP p = matchP(float(l)); const Basis s0 = basisFrom(0, PI / 2, 0);
+            for (int i = 0; i < 500; i++) { v.skipTask(); const V3 e = turnBetween(s0, v.pose); const float k = std::max({std::fabs(dot(e, s0.f)), std::fabs(dot(e, s0.r)), std::fabs(dot(e, s0.u))}) / len(e);
+                angles &= len(e) > p.minAng - .01f && len(e) < p.maxAng + .01f && p.minAng > p.tol * 1.4f; if (l < 3) simple &= k > .999f; real &= std::fabs(dot(cross(v.pose.f, v.pose.r), v.pose.u) - 1) < .01f;
+                const V3 d = v.posePos() - V3{0, 0, 1000}; seen &= d.y > 300 && std::fabs(d.x) > 220 && d.z > 0; reach = std::max(reach, len(d)); } }
+        check(angles, "match: every silhouette needs a real turn"); check(simple, "match: levels 1 and 2 need one single turn"); check(real, "match: the silhouette is never mirrored"); check(seen && reach < 900, "match: it starts on the ball side, clear of the car");
+        Trainer v(4); v.skill[MATCH][ANY].level = 3; v.select(MATCH, ANY); Input in; int ticks = 0, locks = 0; std::string roll, nose; Output o; bool pinned = true; float end = 1e9f;
+        for (int k = 0; k < 3; k++) for (int i = 0; i < 120 * 8; i++) { in.yaw = 1; in.b = k == 0 ? v.pose : k == 1 ? turned(v.pose, v.pose.f, 1.2f) : turned(v.pose, v.pose.u, 1.2f); // the exact pose, rolled wrong, pointed wrong
+            const float away = len(v.posePos() - V3{0, 0, 1000}); const bool done = v.tick(in, o); if (k == 0) { ticks += !!(v.events & EV_COUNT) && v.phase == Trainer::LIVE; locks += !!(v.events & EV_LOCK); } pinned &= o.pin;
+            if (done) { if (k == 0) { end = away; check(v.last.success && v.last.note == "PERFECT MATCH", "match: being lined up on arrival passes"); } (k == 1 ? roll : nose) = v.last.note; break; } }
+        check(ticks == 3 && locks == 1 && pinned && end < 10, "match: three ticks before it arrives, one lined-up cue, car held in place"); check(roll.rfind("ROLL OFF BY 69", 0) == 0 && nose.rfind("NOSE OFF BY 69", 0) == 0, "match: a miss says whether the nose or the roll was off");
+        Trainer w(4); w.skill[MATCH][ANY].level = 3; w.select(MATCH, ANY); in.b = basisFrom(0, PI / 2, 0); bool early = true; // lined up only halfway through does not count
+        for (int i = 0; i < 120 * 8; i++) { in.b = w.liveT > 1 && w.liveT < 2 ? w.pose : turned(w.pose, w.pose.f, 1.f); if (w.tick(in, o)) { early = !w.last.success; break; } } check(early, "match: only the moment it arrives counts");
     }
 
     { // Ball drills with scripted cars, so every ending is reached on purpose.
@@ -297,7 +316,7 @@ int main() {
         bool same = true, open = true, flows = true, basics = true;
         for (int rk = 0; rk < RANKS; rk++) {
             Trainer v(3); v.rank = rk; v.select(AIM, LEFT); v.coach = true; v.cur().level = 4; same &= v.ez() == 0; v.cur().level = 1;
-            for (int f : {1, 2, 0}) for (int i = 0; i < 300; i++) { v.focus = f; v.start(); open &= v.unlocked(v.drill, v.slot()) && (v.rollMode == ANY) == isBall(v.drill); if (rk == DIAMOND) basics &= isBall(v.drill) ? v.drill != RESET : v.rollMode == NOROLL; }
+            for (int f : {1, 2, 0}) for (int i = 0; i < 300; i++) { v.focus = f; v.start(); open &= v.unlocked(v.drill, v.slot()) && (v.rollMode == ANY) == freeRoll(v.drill); if (rk == DIAMOND) basics &= isBall(v.drill) ? v.drill != RESET : v.rollMode == NOROLL; }
             Trainer u(5); u.rank = rk; for (int i = 0; i < 4000; i++) { u.start(); u.cur().level = std::min(10.f, u.cur().level + .25f); } // a player who keeps winning reaches everything
             for (int d = 0; d < DRILLS; d++) for (int r = 0; r < ROLLS; r++) if (valid(d, r) || isTakeoff(d, r)) flows &= u.unlocked(d, r) && u.skill[d][r].level > 1;
         }
@@ -323,6 +342,8 @@ int main() {
     check(t3.load(oldf) && t3.bestCombo == 7 && t3.skill[AIM][NOROLL].level == 4.5f && t3.skill[HOVER][LEFT].trials == 18 && t3.skill[GATES][NOROLL].wins == 5 && t3.skill[CARRY][ANY].level == 1, "progress from before the ball drills carries over");
     std::string v3 = "acl3 11\n"; for (int i = 0; i < 35; i++) v3 += i == 34 ? "4.5 78 52\n" : "1.25 42 22\n"; std::stringstream v3s(v3); Trainer t4(1);
     check(t4.load(v3s) && t4.bestCombo == 11 && t4.skill[RESET][ANY].wins == 52 && t4.skill[AIM][LEFT].trials == 42 && t4.skill[SCORE][ANY].trials == 0, "progress from 1.1 carries over");
+    std::string v4 = "acl4 15\n"; for (int i = 0; i < 50; i++) v4 += i == 49 ? "6.5 9 8\n" : "2.25 42 22\n"; std::stringstream v4s(v4); Trainer t5(1);
+    check(t5.load(v4s) && t5.bestCombo == 15 && t5.skill[BURST][ANY].wins == 8 && t5.skill[RESET][ANY].level == 2.25f && t5.skill[MATCH][ANY].trials == 0 && t5.skill[MATCH][ANY].level == 1, "progress from 1.7 carries over");
     std::stringstream bad("acl4 3\n1 2"); check(!t2.load(bad) && t2.skill[2][1].level == 4.5f, "damaged file is rejected, progress kept");
     printf("\n%s\n", fails ? "FAILED" : "ALL PASSED"); return fails;
 }
